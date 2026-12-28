@@ -1,0 +1,1310 @@
+namespace bloodpi.providers.openai_responses
+
+// OpenAI Responses transport (wire request shaping and event-stream state machine)
+// following pi-ai 1.12.0 semantics.
+
+priv fn jstr(value: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.String(value.clone())
+}
+
+priv fn jnum_u64(value: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.config.json_number_u64(value)
+}
+
+priv fn jbool(value: bool) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Bool(value)
+}
+
+priv fn jobj(o: bloodpi.core.json.Object) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Object(o.clone())
+}
+
+priv fn jarr(items: Vec<bloodpi.core.json.Value>) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Array(items.clone())
+}
+
+fn push_opt_str(mut o: bloodpi.core.json.Object, key: str, value: Option<str>) {
+    match value {
+        .Some(text) => o.push(key, jstr(text)),
+        .None => (),
+    }
+}
+
+fn set_header(mut headers: Vec<bloodpi.providers.openai.HeaderPair>, name: str, value: str) {
+    for i in 0..headers.len() {
+        if std.text.eq_ignore_ascii_case(headers[i].name, name) {
+            headers[i].value = value.clone()
+            return
+        }
+    }
+    headers.push(bloodpi.providers.openai.HeaderPair { name: name.clone(), value: value.clone() })
+}
+
+// ---------------------------------------------------------------------------
+// Request shaping
+
+pub fn is_chatgpt_signin(model: bloodpi.providers.openai.Model, options: bloodpi.providers.openai.Options) -> bool {
+    model.provider == "openai" && model.base_url == "https://api.openai.com/v1" && options.api_key.len() > 0 && !options.api_key.starts_with("sk-")
+}
+
+pub fn responses_tools(model: bloodpi.providers.openai.Model, tools: Vec<bloodpi.providers.openai.ContextTool>) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    for tool in tools {
+        let obj = bloodpi.core.json.Object.new()
+        obj.push("type", jstr("function"))
+        obj.push("name", jstr(tool.name))
+        obj.push("description", jstr(tool.description))
+        obj.push("parameters", tool.parameters)
+        if model.supports_strict_mode {
+            obj.push("strict", jbool(false))
+        }
+        out.push(jobj(obj))
+    }
+    out
+}
+
+priv fn input_text_value(text: str) -> bloodpi.core.json.Value {
+    let o = bloodpi.core.json.Object.new()
+    o.push("type", jstr("input_text"))
+    o.push("text", jstr(text))
+    jobj(o)
+}
+
+priv fn input_image_value(image: bloodpi.providers.openai.ImageBlock) -> bloodpi.core.json.Value {
+    let o = bloodpi.core.json.Object.new()
+    o.push("type", jstr("input_image"))
+    o.push("detail", jstr("auto"))
+    o.push("image_url", jstr("data:${image.mime_type};base64,${image.data}"))
+    jobj(o)
+}
+
+priv fn output_text_value(text: str) -> bloodpi.core.json.Value {
+    let item = bloodpi.core.json.Object.new()
+    item.push("type", jstr("output_text"))
+    item.push("text", jstr(text))
+    item.push("annotations", jarr([]))
+    jobj(item)
+}
+
+priv fn text_signature_parts(signature: Option<str>) -> (Option<str>, Option<str>) {
+    match signature {
+        .Some(sig) => {
+            if sig.starts_with("{") {
+                let parsed_opt = try {
+                    Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(sig)?)
+                } catch {
+                    bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+                }
+                match parsed_opt {
+                    .Some(parsed) => {
+                        let version_ok = match bloodpi.providers.openai.get_u64(parsed, "v") {
+                            .Some(v) => v == 1,
+                            .None => false,
+                        }
+                        let id_opt = bloodpi.providers.openai.get_str(parsed, "id")
+                        if version_ok {
+                            match id_opt {
+                                .Some(id) => {
+                                    let phase = match bloodpi.providers.openai.get_str(parsed, "phase") {
+                                        .Some(p) => {
+                                            if p == "commentary" || p == "final_answer" {
+                                                Option<str>.Some(p)
+                                            } else {
+                                                Option<str>.None
+                                            }
+                                        },
+                                        .None => Option<str>.None,
+                                    }
+                                    return (Option<str>.Some(id), phase)
+                                },
+                                .None => (),
+                            }
+                        }
+                        (Option<str>.Some(sig.clone()), Option<str>.None)
+                    },
+                    .None => (Option<str>.Some(sig.clone()), Option<str>.None),
+                }
+            } else if sig.len() > 0 {
+                (Option<str>.Some(sig.clone()), Option<str>.None)
+            } else {
+                (Option<str>.None, Option<str>.None)
+            }
+        },
+        .None => (Option<str>.None, Option<str>.None),
+    }
+}
+
+pub fn encode_text_signature(id: str, phase: Option<str>) -> str {
+    let obj = bloodpi.core.json.Object.new()
+    obj.push("v", jnum_u64(1))
+    obj.push("id", jstr(id))
+    match phase {
+        .Some(value) => {
+            if value.len() > 0 {
+                obj.push("phase", jstr(value))
+            }
+        },
+        .None => (),
+    }
+    bloodpi.core.json.stringify(jobj(obj))
+}
+
+priv fn convert_tool_result_output(model: bloodpi.providers.openai.Model, content: Vec<bloodpi.providers.openai.ToolResultPart>) -> bloodpi.core.json.Value {
+    let raw_texts: Vec<str> = []
+    let images: Vec<bloodpi.providers.openai.ImageBlock> = []
+    for part in content {
+        match part {
+            .Text(text) => raw_texts.push(text.clone()),
+            .Image(image) => images.push(image.clone()),
+        }
+    }
+    let text_result = std.text.join(raw_texts, "\n")
+    let has_text = text_result.trim().len() > 0
+    let image_capable = model.input.contains("image")
+    if images.len() == 0 || !image_capable {
+        let output_text = if has_text {
+            text_result
+        } else if images.len() > 0 {
+            "(see attached image)"
+        } else {
+            "(no tool output)"
+        }
+        return jstr(output_text)
+    }
+    let items: Vec<bloodpi.core.json.Value> = []
+    if has_text {
+        items.push(input_text_value(text_result))
+    }
+    for image in images {
+        items.push(input_image_value(image))
+    }
+    jarr(items)
+}
+
+priv fn tool_call_replay_item(model: bloodpi.providers.openai.Model, message: bloodpi.providers.openai.AssistantMessage, block: bloodpi.providers.openai.ToolCallBlock) -> bloodpi.core.json.Value {
+    let pipe: Option<u64> = Option<u64>.None
+    for i in 0..block.id.len() {
+        if block.id.byte(i) == 124 {
+            pipe = Option<u64>.Some(i)
+            break
+        }
+    }
+    let call_id = match pipe {
+        .Some(at) => block.id[0..at].clone(),
+        .None => block.id.clone(),
+    }
+    let item_id_raw = match pipe {
+        .Some(at) => Option<str>.Some(block.id[at + 1..block.id.len()].clone()),
+        .None => Option<str>.None,
+    }
+    let same_provider_api = message.provider == model.provider && message.api == model.api
+    let same_model = same_provider_api && message.model == model.id
+    let different_model = same_provider_api && message.model != model.id
+    let item_id = match item_id_raw {
+        .Some(raw) => {
+            if different_model || !raw.starts_with("fc_") {
+                Option<str>.None
+            } else {
+                Option<str>.Some(raw)
+            }
+        },
+        .None => Option<str>.None,
+    }
+    let obj = bloodpi.core.json.Object.new()
+    obj.push("type", jstr("function_call"))
+    push_opt_str(mut obj, "id", item_id)
+    obj.push("call_id", jstr(call_id))
+    obj.push("name", jstr(block.name))
+    obj.push("status", jstr("completed"))
+    if same_model {
+        push_opt_str(mut obj, "namespace", block.item_namespace)
+    }
+    obj.push("arguments", jstr(bloodpi.core.json.stringify(block.arguments)))
+    jobj(obj)
+}
+
+priv fn assistant_replay_items(model: bloodpi.providers.openai.Model, message: bloodpi.providers.openai.AssistantMessage, msg_index: u64) -> Vec<bloodpi.core.json.Value> {
+    let output: Vec<bloodpi.core.json.Value> = []
+    let text_block_index: u64 = 0
+    for block in message.content {
+        match block {
+            .Thinking(thinking) => match thinking.thinking_signature {
+                .Some(signature) => {
+                    if signature.len() > 0 {
+                        let parsed_opt = try {
+                            Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(signature)?)
+                        } catch {
+                            bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+                        }
+                        match parsed_opt {
+                            .Some(item) => output.push(item),
+                            .None => (),
+                        }
+                    }
+                },
+                .None => (),
+            },
+            .Text(text) => {
+                let parsed = text_signature_parts(text.text_signature)
+                let fallback_id = if text_block_index == 0 {
+                    "msg_pi_${msg_index}"
+                } else {
+                    "msg_pi_${msg_index}_${text_block_index}"
+                }
+                text_block_index += 1
+                let msg_id = match parsed.0 {
+                    .Some(id) => {
+                        if id.len() == 0 {
+                            fallback_id
+                        } else if id.len() > 64 {
+                            id[0..64].clone()
+                        } else {
+                            id
+                        }
+                    },
+                    .None => fallback_id,
+                }
+                let item = bloodpi.core.json.Object.new()
+                item.push("type", jstr("message"))
+                item.push("role", jstr("assistant"))
+                let content_items: Vec<bloodpi.core.json.Value> = []
+                content_items.push(output_text_value(text.text))
+                item.push("content", jarr(content_items))
+                item.push("status", jstr("completed"))
+                item.push("id", jstr(msg_id))
+                match parsed.1 {
+                    .Some(phase) => item.push("phase", jstr(phase)),
+                    .None => (),
+                }
+                output.push(jobj(item))
+            },
+            .ToolCall(call) => output.push(tool_call_replay_item(model, message, call)),
+        }
+    }
+    output
+}
+
+pub fn convert_responses_input(model: bloodpi.providers.openai.Model, context: bloodpi.providers.openai.Context) -> Vec<bloodpi.core.json.Value> {
+    let messages: Vec<bloodpi.core.json.Value> = []
+    let instruction_role = if model.reasoning && model.supports_developer_role { "developer" } else { "system" }
+    if context.system_prompt.len() > 0 {
+        let sys = bloodpi.core.json.Object.new()
+        sys.push("role", jstr(instruction_role))
+        sys.push("content", jstr(context.system_prompt))
+        messages.push(jobj(sys))
+    }
+    let msg_index: u64 = 0
+    for message in context.messages {
+        match message {
+            bloodpi.providers.openai.ConversationMessage.User(user) => {
+                match user.content {
+                    bloodpi.providers.openai.UserContent.Plain(text) => {
+                        let obj = bloodpi.core.json.Object.new()
+                        obj.push("role", jstr("user"))
+                        let content_items: Vec<bloodpi.core.json.Value> = []
+                        content_items.push(input_text_value(text))
+                        obj.push("content", jarr(content_items))
+                        messages.push(jobj(obj))
+                    },
+                    bloodpi.providers.openai.UserContent.Parts(parts) => {
+                        let content_items: Vec<bloodpi.core.json.Value> = []
+                        for part in parts {
+                            match part {
+                                bloodpi.providers.openai.UserPart.Text(text) => content_items.push(input_text_value(text)),
+                                bloodpi.providers.openai.UserPart.Image(image) => content_items.push(input_image_value(image)),
+                            }
+                        }
+                        if content_items.len() > 0 {
+                            let obj = bloodpi.core.json.Object.new()
+                            obj.push("role", jstr("user"))
+                            obj.push("content", jarr(content_items))
+                            messages.push(jobj(obj))
+                        }
+                    },
+                }
+            },
+            bloodpi.providers.openai.ConversationMessage.Assistant(assistant) => {
+                let items = assistant_replay_items(model, assistant, msg_index)
+                for item in items {
+                    messages.push(item.clone())
+                }
+            },
+            bloodpi.providers.openai.ConversationMessage.ToolResult(result) => {
+                let pipe: Option<u64> = Option<u64>.None
+                for i in 0..result.tool_call_id.len() {
+                    if result.tool_call_id.byte(i) == 124 {
+                        pipe = Option<u64>.Some(i)
+                        break
+                    }
+                }
+                let call_id = match pipe {
+                    .Some(at) => result.tool_call_id[0..at].clone(),
+                    .None => result.tool_call_id.clone(),
+                }
+                let output = convert_tool_result_output(model, result.content)
+                let obj = bloodpi.core.json.Object.new()
+                obj.push("type", jstr("function_call_output"))
+                obj.push("call_id", jstr(call_id))
+                obj.push("output", output)
+                messages.push(jobj(obj))
+            },
+        }
+        msg_index += 1
+    }
+    messages
+}
+
+pub fn build_responses_request(model: bloodpi.providers.openai.Model, context: bloodpi.providers.openai.Context, options: bloodpi.providers.openai.Options) -> bloodpi.core.json.Value {
+    let params = bloodpi.core.json.Object.new()
+    params.push("model", jstr(model.id))
+    let input = convert_responses_input(model, context)
+    params.push("input", jarr(input))
+    params.push("stream", jbool(true))
+    let retention = bloodpi.providers.openai.resolve_cache_retention(options)
+    if retention != "none" {
+        match options.session_id {
+            .Some(session) => {
+                if session.len() > 0 {
+                    params.push("prompt_cache_key", jstr(bloodpi.providers.openai.clamp_prompt_cache_key(session)))
+                }
+            },
+            .None => (),
+        }
+    }
+    let omit = is_chatgpt_signin(model, options)
+    if !omit && retention == "long" && model.supports_long_cache_retention {
+        params.push("prompt_cache_retention", jstr("24h"))
+    }
+    params.push("store", jbool(false))
+    if !omit && model.supports_max_output_tokens {
+        match options.max_tokens {
+            .Some(tokens) => {
+                if tokens > 0 {
+                    let clamped = if tokens < 16 { 16 } else { tokens }
+                    params.push("max_output_tokens", jnum_u64(clamped))
+                }
+            },
+            .None => (),
+        }
+    }
+    if !omit {
+        match options.temperature {
+            .Some(raw) => params.push("temperature", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: raw.clone() })),
+            .None => (),
+        }
+    }
+    let tools = responses_tools(model, context.tools)
+    if tools.len() > 0 {
+        params.push("tools", jarr(tools))
+    }
+    match options.tool_choice {
+        .Some(choice) => params.push("tool_choice", jstr(choice)),
+        .None => (),
+    }
+    if model.reasoning {
+        let effort_opt: Option<str> = match options.reasoning_effort {
+            .Some(effort) => {
+                if effort.len() > 0 {
+                    Option<str>.Some(effort.clone())
+                } else {
+                    Option<str>.None
+                }
+            },
+            .None => match options.reasoning_summary {
+                .Some(_) => Option<str>.Some("medium"),
+                .None => Option<str>.None,
+            },
+        }
+        match effort_opt {
+            .Some(effort) => {
+                let reasoning = bloodpi.core.json.Object.new()
+                reasoning.push("effort", jstr(effort))
+                let summary = match options.reasoning_summary {
+                    .Some(text) => text.clone(),
+                    .None => "auto",
+                }
+                reasoning.push("summary", jstr(summary))
+                params.push("reasoning", jobj(reasoning))
+                let include_items: Vec<bloodpi.core.json.Value> = []
+                include_items.push(jstr("reasoning.encrypted_content"))
+                params.push("include", jarr(include_items))
+            },
+            .None => {
+                if model.provider != "github-copilot" {
+                    let off_value = match model.thinking_off {
+                        .Some(text) => text.clone(),
+                        .None => "none",
+                    }
+                    let reasoning = bloodpi.core.json.Object.new()
+                    reasoning.push("effort", jstr(off_value))
+                    params.push("reasoning", jobj(reasoning))
+                    if model.provider == "xai" {
+                        let include_items: Vec<bloodpi.core.json.Value> = []
+                        include_items.push(jstr("reasoning.encrypted_content"))
+                        params.push("include", jarr(include_items))
+                    }
+                }
+            },
+        }
+    }
+    jobj(params)
+}
+
+pub fn build_responses_headers(model: bloodpi.providers.openai.Model, options: bloodpi.providers.openai.Options) -> Vec<bloodpi.providers.openai.HeaderPair> {
+    let headers: Vec<bloodpi.providers.openai.HeaderPair> = []
+    if options.api_key.len() > 0 {
+        set_header(mut headers, "Authorization", "Bearer ${options.api_key}")
+    }
+    set_header(mut headers, "Content-Type", "application/json")
+    set_header(mut headers, "Accept", "application/json")
+    let retention = bloodpi.providers.openai.resolve_cache_retention(options)
+    if retention != "none" {
+        match options.session_id {
+            .Some(session) => {
+                if session.len() > 0 {
+                    let openrouter = model.provider == "openrouter" || model.base_url.contains("openrouter.ai")
+                    if openrouter {
+                        set_header(mut headers, "x-session-id", session)
+                    } else {
+                        set_header(mut headers, "session-id", session)
+                    }
+                    set_header(mut headers, "x-client-request-id", session)
+                }
+            },
+            .None => (),
+        }
+    }
+    for header in options.headers {
+        set_header(mut headers, header.name, header.value)
+    }
+    headers
+}
+
+// ---------------------------------------------------------------------------
+// Responses stream state machine
+
+priv struct ResponsesSlot {
+    output_index: u64,
+    kind: str,
+    content_index: u64,
+    raw_args: str,
+}
+
+priv struct ResponsesState {
+    message: bloodpi.providers.openai.AssistantMessage,
+    events: Vec<bloodpi.providers.openai.Event>,
+    slots: Vec<ResponsesSlot>,
+    unfinished: Vec<u64>,
+    saw_terminal: bool,
+}
+
+priv fn rs_event(kind: bloodpi.providers.openai.EventKind) -> bloodpi.providers.openai.Event {
+    bloodpi.providers.openai.Event {
+        kind: kind,
+        content_index: Option<u64>.None,
+        delta: Option<str>.None,
+        content: Option<str>.None,
+        tool_call: Option<bloodpi.providers.openai.ToolCallBlock>.None,
+        reason: Option<bloodpi.providers.openai.StopReason>.None,
+        partial: Option<bloodpi.providers.openai.AssistantMessage>.None,
+        message: Option<bloodpi.providers.openai.AssistantMessage>.None,
+        error: Option<bloodpi.providers.openai.AssistantMessage>.None,
+    }
+}
+
+priv fn rs_state_new(model: bloodpi.providers.openai.Model) -> ResponsesState {
+    ResponsesState {
+        message: bloodpi.providers.openai.new_assistant_message(model),
+        events: [],
+        slots: [],
+        unfinished: [],
+        saw_terminal: false,
+    }
+}
+
+priv fn rs_snapshot(mut state: ResponsesState, from: u64) {
+    for i in from..state.events.len() {
+        state.events[i].partial = Option<bloodpi.providers.openai.AssistantMessage>.Some(state.message.clone())
+    }
+}
+
+priv fn rs_result(state: ResponsesState) -> bloodpi.providers.openai.StreamResult {
+    bloodpi.providers.openai.StreamResult { events: state.events.clone(), message: state.message.clone() }
+}
+
+priv fn rs_append_error_event(mut state: ResponsesState) {
+    let event = rs_event(bloodpi.providers.openai.EventKind.Error)
+    event.reason = Option<bloodpi.providers.openai.StopReason>.Some(bloodpi.providers.openai.StopReason.Error)
+    event.error = Option<bloodpi.providers.openai.AssistantMessage>.Some(state.message.clone())
+    state.events.push(event)
+}
+
+priv fn rs_error_result(mut state: ResponsesState, message: str) -> bloodpi.providers.openai.StreamResult {
+    state.message.stop_reason = .Error
+    state.message.error_message = Option<str>.Some(message.clone())
+    rs_append_error_event(mut state)
+    rs_result(state)
+}
+
+priv fn rs_drop_slot(mut state: ResponsesState, slot_index: u64) {
+    let remaining: Vec<ResponsesSlot> = []
+    for i in 0..state.slots.len() {
+        if i != slot_index {
+            remaining.push(state.slots[i].clone())
+        }
+    }
+    state.slots = remaining
+}
+
+priv fn rs_find_slot(state: ResponsesState, output_index: u64) -> Option<u64> {
+    for i in 0..state.slots.len() {
+        if state.slots[i].output_index == output_index {
+            return Option<u64>.Some(i)
+        }
+    }
+    Option<u64>.None
+}
+
+priv fn rs_find_slot_by_kind(state: ResponsesState, output_index: u64, kind: str) -> Option<u64> {
+    for i in 0..state.slots.len() {
+        if state.slots[i].output_index == output_index && state.slots[i].kind == kind {
+            return Option<u64>.Some(i)
+        }
+    }
+    Option<u64>.None
+}
+
+priv fn rs_remove_unfinished(mut state: ResponsesState, content_index: u64) {
+    let remaining: Vec<u64> = []
+    for i in 0..state.unfinished.len() {
+        if state.unfinished[i] != content_index {
+            remaining.push(state.unfinished[i])
+        }
+    }
+    state.unfinished = remaining
+}
+
+priv fn rs_create_slot(mut state: ResponsesState, output_index: u64, item: bloodpi.core.json.Value) {
+    let item_type = bloodpi.providers.openai.get_str(item, "type") ?? ""
+    if item_type == "reasoning" {
+        let content_index = state.message.content.len()
+        state.message.content.push(bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
+            thinking: "",
+            thinking_signature: Option<str>.None,
+        }))
+        state.slots.push(ResponsesSlot {
+            output_index: output_index,
+            kind: "thinking",
+            content_index: content_index,
+            raw_args: "",
+        })
+        let event = rs_event(.ThinkingStart)
+        event.content_index = Option<u64>.Some(content_index)
+        state.events.push(event)
+        return
+    }
+    if item_type == "message" {
+        let phase = bloodpi.providers.openai.get_str(item, "phase") ?? ""
+        if phase == "final_answer" {
+            state.message.stop_reason = .Stop
+            state.message.error_message = Option<str>.None
+        }
+        let content_index = state.message.content.len()
+        state.message.content.push(bloodpi.providers.openai.ContentBlock.Text(bloodpi.providers.openai.TextBlock {
+            text: "",
+            text_signature: Option<str>.None,
+        }))
+        state.slots.push(ResponsesSlot {
+            output_index: output_index,
+            kind: "text",
+            content_index: content_index,
+            raw_args: "",
+        })
+        let event = rs_event(.TextStart)
+        event.content_index = Option<u64>.Some(content_index)
+        state.events.push(event)
+        return
+    }
+    if item_type == "function_call" {
+        let call_id = bloodpi.providers.openai.get_str(item, "call_id") ?? ""
+        let item_id = bloodpi.providers.openai.get_str(item, "id") ?? ""
+        let name = bloodpi.providers.openai.get_str(item, "name") ?? ""
+        let initial_args = bloodpi.providers.openai.get_str(item, "arguments") ?? ""
+        let arguments = if initial_args.len() > 0 {
+            bloodpi.providers.openai.partial_tool_arguments(initial_args)
+        } else {
+            bloodpi.providers.openai.empty_object_value()
+        }
+        let content_index = state.message.content.len()
+        state.message.content.push(bloodpi.providers.openai.ContentBlock.ToolCall(bloodpi.providers.openai.ToolCallBlock {
+            id: "${call_id}|${item_id}",
+            name: name,
+            arguments: arguments,
+            arguments_error: Option<str>.None,
+            item_namespace: bloodpi.providers.openai.get_str(item, "namespace"),
+        }))
+        state.unfinished.push(content_index)
+        state.slots.push(ResponsesSlot {
+            output_index: output_index,
+            kind: "toolCall",
+            content_index: content_index,
+            raw_args: initial_args,
+        })
+        let event = rs_event(.ToolCallStart)
+        event.content_index = Option<u64>.Some(content_index)
+        state.events.push(event)
+    }
+}
+
+priv fn rs_get_or_create_slot(mut state: ResponsesState, output_index: u64, item: bloodpi.core.json.Value) {
+    match rs_find_slot(state, output_index) {
+        .Some(_) => (),
+        .None => rs_create_slot(mut state, output_index, item),
+    }
+}
+
+priv fn rs_set_tool_arguments(mut state: ResponsesState, content_index: u64, arguments: bloodpi.core.json.Value, arguments_error: Option<str>) {
+    match state.message.content[content_index].clone() {
+        bloodpi.providers.openai.ContentBlock.ToolCall(block) => {
+            let updated = bloodpi.providers.openai.ToolCallBlock {
+                id: block.id,
+                name: block.name,
+                arguments: arguments.clone(),
+                arguments_error: arguments_error.clone(),
+                item_namespace: block.item_namespace,
+            }
+            state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.ToolCall(updated)
+        },
+        _ => (),
+    }
+}
+
+priv fn rs_push_tool_delta(mut state: ResponsesState, content_index: u64, delta: str) {
+    let event = rs_event(.ToolCallDelta)
+    event.content_index = Option<u64>.Some(content_index)
+    event.delta = Option<str>.Some(delta.clone())
+    state.events.push(event)
+}
+
+priv fn rs_process_output_item_done(mut state: ResponsesState, output_index: u64, item: bloodpi.core.json.Value) {
+    let item_type = bloodpi.providers.openai.get_str(item, "type") ?? ""
+    if item_type == "message" {
+        let phase = bloodpi.providers.openai.get_str(item, "phase") ?? ""
+        if phase == "final_answer" {
+            state.message.stop_reason = .Stop
+            state.message.error_message = Option<str>.None
+        }
+    }
+    rs_get_or_create_slot(mut state, output_index, item)
+    let slot_opt = rs_find_slot(state, output_index)
+    let slot_index = match slot_opt {
+        .Some(index) => index,
+        .None => return,
+    }
+    let slot_kind = state.slots[slot_index].kind.clone()
+    let content_index = state.slots[slot_index].content_index
+    if item_type == "reasoning" && slot_kind == "thinking" {
+        let summary_parts: Vec<str> = []
+        match bloodpi.providers.openai.get_value(item, "summary") {
+            .Some(value) => match value.as_array() {
+                .Some(parts) => {
+                    for part in parts {
+                        summary_parts.push(bloodpi.providers.openai.get_str(part, "text") ?? "")
+                    }
+                },
+                .None => (),
+            },
+            .None => (),
+        }
+        let content_parts: Vec<str> = []
+        match bloodpi.providers.openai.get_value(item, "content") {
+            .Some(value) => match value.as_array() {
+                .Some(parts) => {
+                    for part in parts {
+                        content_parts.push(bloodpi.providers.openai.get_str(part, "text") ?? "")
+                    }
+                },
+                .None => (),
+            },
+            .None => (),
+        }
+        let summary_text = std.text.join(summary_parts, "\n\n")
+        let content_text = std.text.join(content_parts, "\n\n")
+        let existing = match state.message.content[content_index].clone() {
+            bloodpi.providers.openai.ContentBlock.Thinking(block) => block.thinking.clone(),
+            _ => "",
+        }
+        let next_thinking = if summary_text.len() > 0 {
+            summary_text
+        } else if content_text.len() > 0 {
+            content_text
+        } else {
+            existing
+        }
+        let signature = bloodpi.core.json.stringify(item)
+        state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
+            thinking: next_thinking.clone(),
+            thinking_signature: Option<str>.Some(signature),
+        })
+        let event = rs_event(.ThinkingEnd)
+        event.content_index = Option<u64>.Some(content_index)
+        event.content = Option<str>.Some(next_thinking.clone())
+        state.events.push(event)
+        rs_drop_slot(mut state, slot_index)
+        return
+    }
+    if item_type == "message" && slot_kind == "text" {
+        let pieces: Vec<str> = []
+        match bloodpi.providers.openai.get_value(item, "content") {
+            .Some(value) => match value.as_array() {
+                .Some(parts) => {
+                    for part in parts {
+                        let part_type = bloodpi.providers.openai.get_str(part, "type") ?? ""
+                        if part_type == "output_text" {
+                            pieces.push(bloodpi.providers.openai.get_str(part, "text") ?? "")
+                        } else {
+                            pieces.push(bloodpi.providers.openai.get_str(part, "refusal") ?? "")
+                        }
+                    }
+                },
+                .None => (),
+            },
+            .None => (),
+        }
+        let text = std.text.join(pieces, "")
+        let item_id = bloodpi.providers.openai.get_str(item, "id") ?? ""
+        let phase = bloodpi.providers.openai.get_str(item, "phase")
+        let signature = encode_text_signature(item_id, phase)
+        state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Text(bloodpi.providers.openai.TextBlock {
+            text: text.clone(),
+            text_signature: Option<str>.Some(signature),
+        })
+        let event = rs_event(.TextEnd)
+        event.content_index = Option<u64>.Some(content_index)
+        event.content = Option<str>.Some(text.clone())
+        state.events.push(event)
+        rs_drop_slot(mut state, slot_index)
+        return
+    }
+    if item_type == "function_call" && slot_kind == "toolCall" {
+        match bloodpi.providers.openai.get_str(item, "arguments") {
+            .Some(item_args) => {
+                if item_args.len() > 0 {
+                    let current = state.slots[slot_index].raw_args.clone()
+                    if item_args.starts_with(current) {
+                        let delta = item_args[current.len()..item_args.len()].clone()
+                        if delta.len() > 0 {
+                            let raw = "${current}${delta}"
+                            state.slots[slot_index].raw_args = raw.clone()
+                            let parsed_partial = bloodpi.providers.openai.partial_tool_arguments(raw)
+                            rs_set_tool_arguments(mut state, content_index, parsed_partial, Option<str>.None)
+                            rs_push_tool_delta(mut state, content_index, delta)
+                        }
+                    } else {
+                        state.slots[slot_index].raw_args = item_args.clone()
+                        let parsed_partial = bloodpi.providers.openai.partial_tool_arguments(item_args)
+                        rs_set_tool_arguments(mut state, content_index, parsed_partial, Option<str>.None)
+                    }
+                }
+            },
+            .None => (),
+        }
+        let raw = state.slots[slot_index].raw_args.clone()
+        let parsed = bloodpi.providers.openai.parse_tool_arguments(raw)
+        let mut_namespace = bloodpi.providers.openai.get_str(item, "namespace")
+        let updated = match state.message.content[content_index].clone() {
+            bloodpi.providers.openai.ContentBlock.ToolCall(block) => bloodpi.providers.openai.ToolCallBlock {
+                id: block.id,
+                name: block.name,
+                arguments: parsed.arguments,
+                arguments_error: parsed.error,
+                item_namespace: mut_namespace,
+            },
+            _ => bloodpi.providers.openai.ToolCallBlock {
+                id: "",
+                name: "",
+                arguments: parsed.arguments,
+                arguments_error: parsed.error,
+                item_namespace: mut_namespace,
+            },
+        }
+        state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.ToolCall(updated.clone())
+        rs_remove_unfinished(mut state, content_index)
+        let event = rs_event(.ToolCallEnd)
+        event.content_index = Option<u64>.Some(content_index)
+        event.tool_call = Option<bloodpi.providers.openai.ToolCallBlock>.Some(updated)
+        state.events.push(event)
+        rs_drop_slot(mut state, slot_index)
+    }
+}
+
+priv fn rs_parse_usage(raw: bloodpi.core.json.Value, model: bloodpi.providers.openai.Model) -> bloodpi.providers.openai.Usage {
+    let input_details = match bloodpi.providers.openai.get_value(raw, "input_tokens_details") {
+        .Some(value) => value,
+        .None => bloodpi.core.json.Value.Null,
+    }
+    let cached = bloodpi.providers.openai.get_u64(input_details, "cached_tokens") ?? 0
+    let cache_write = bloodpi.providers.openai.get_u64(input_details, "cache_write_tokens") ?? 0
+    let raw_input = bloodpi.providers.openai.get_u64(raw, "input_tokens") ?? 0
+    let deducted = cached + cache_write
+    let input = if raw_input > deducted { raw_input - deducted } else { 0 }
+    let output = bloodpi.providers.openai.get_u64(raw, "output_tokens") ?? 0
+    let total = bloodpi.providers.openai.get_u64(raw, "total_tokens") ?? 0
+    let output_details = match bloodpi.providers.openai.get_value(raw, "output_tokens_details") {
+        .Some(value) => value,
+        .None => bloodpi.core.json.Value.Null,
+    }
+    let reasoning = bloodpi.providers.openai.get_u64(output_details, "reasoning_tokens") ?? 0
+    let base = bloodpi.providers.openai.empty_usage()
+    let usage = bloodpi.providers.openai.Usage {
+        input: input,
+        output: output,
+        cache_read: cached,
+        cache_write: cache_write,
+        total_tokens: total,
+        reasoning: Option<u64>.Some(reasoning),
+        cost: base.cost,
+    }
+    bloodpi.providers.openai.calculate_cost(model, usage)
+}
+
+priv fn rs_finalize_response(mut state: ResponsesState, model: bloodpi.providers.openai.Model, response: bloodpi.core.json.Value) {
+    state.saw_terminal = true
+    match bloodpi.providers.openai.get_str(response, "id") {
+        .Some(id) => {
+            if id.len() > 0 {
+                state.message.response_id = Option<str>.Some(id)
+            }
+        },
+        .None => (),
+    }
+    match bloodpi.providers.openai.get_value(response, "usage") {
+        .Some(usage) => {
+            if !usage.as_null() {
+                state.message.usage = rs_parse_usage(usage, model)
+            } else {
+                state.message.usage = bloodpi.providers.openai.calculate_cost(model, state.message.usage.clone())
+            }
+        },
+        .None => {
+            state.message.usage = bloodpi.providers.openai.calculate_cost(model, state.message.usage.clone())
+        },
+    }
+    let status_opt = bloodpi.providers.openai.get_str(response, "status")
+    let incomplete_opt = match bloodpi.providers.openai.get_value(response, "incomplete_details") {
+        .Some(details) => bloodpi.providers.openai.get_str(details, "reason"),
+        .None => Option<str>.None,
+    }
+    let status_text = match status_opt {
+        .Some(status) => status,
+        .None => "",
+    }
+    let incomplete_text = match incomplete_opt {
+        .Some(reason) => reason,
+        .None => "",
+    }
+    if status_text.len() > 0 {
+        if incomplete_text.len() > 0 {
+            state.message.raw_stop_reason = Option<str>.Some("${status_text}.${incomplete_text}")
+        } else {
+            state.message.raw_stop_reason = Option<str>.Some(status_text.clone())
+        }
+    } else {
+        state.message.raw_stop_reason = Option<str>.None
+    }
+    let mapped: (bloodpi.providers.openai.StopReason, Option<str>) = if status_text.len() == 0 || status_text == "completed" {
+        (bloodpi.providers.openai.StopReason.Stop, Option<str>.None)
+    } else if status_text == "incomplete" {
+        if incomplete_text == "max_output_tokens" {
+            (bloodpi.providers.openai.StopReason.Length, Option<str>.None)
+        } else if incomplete_text.len() > 0 {
+            (bloodpi.providers.openai.StopReason.Error, Option<str>.Some("Response incomplete: ${incomplete_text}"))
+        } else {
+            (bloodpi.providers.openai.StopReason.Error, Option<str>.Some("Response incomplete without a provider reason"))
+        }
+    } else if status_text == "failed" || status_text == "cancelled" {
+        (bloodpi.providers.openai.StopReason.Error, Option<str>.None)
+    } else if status_text == "in_progress" || status_text == "queued" {
+        (bloodpi.providers.openai.StopReason.Stop, Option<str>.None)
+    } else {
+        (bloodpi.providers.openai.StopReason.Error, Option<str>.Some("Unhandled stop reason: ${status_text}"))
+    }
+    state.message.stop_reason = mapped.0
+    state.message.error_message = mapped.1
+    let has_tool_call = for block in state.message.content {
+        match block {
+            bloodpi.providers.openai.ContentBlock.ToolCall(_) => break true,
+            _ => (),
+        }
+    } else { false }
+    if has_tool_call && state.message.stop_reason == .Stop {
+        state.message.stop_reason = .ToolUse
+    }
+}
+
+priv fn rs_process_frame(mut state: ResponsesState, model: bloodpi.providers.openai.Model, data: str) -> Option<str> {
+    let trimmed = data.trim()
+    if trimmed.len() == 0 {
+        return Option<str>.None
+    }
+    let parsed_opt = try {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(data)?)
+    } catch {
+        bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+    }
+    let event = match parsed_opt {
+        .Some(value) => value,
+        .None => return Option<str>.Some("Error reading response: malformed server-sent event JSON."),
+    }
+    let event_type = bloodpi.providers.openai.get_str(event, "type") ?? ""
+    if event_type == "response.created" {
+        match bloodpi.providers.openai.get_value(event, "response") {
+            .Some(response) => match bloodpi.providers.openai.get_str(response, "id") {
+                .Some(id) => state.message.response_id = Option<str>.Some(id),
+                .None => (),
+            },
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "response.output_item.added" {
+        let output_index = bloodpi.providers.openai.get_u64(event, "output_index") ?? 0
+        match bloodpi.providers.openai.get_value(event, "item") {
+            .Some(item) => rs_create_slot(mut state, output_index, item),
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "response.reasoning_summary_text.delta" || event_type == "response.reasoning_text.delta" {
+        let output_index = bloodpi.providers.openai.get_u64(event, "output_index") ?? 0
+        let delta = bloodpi.providers.openai.get_str(event, "delta") ?? ""
+        match rs_find_slot_by_kind(state, output_index, "thinking") {
+            .Some(slot_index) => {
+                let content_index = state.slots[slot_index].content_index
+                match state.message.content[content_index].clone() {
+                    bloodpi.providers.openai.ContentBlock.Thinking(block) => {
+                        state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
+                            thinking: "${block.thinking}${delta}",
+                            thinking_signature: block.thinking_signature,
+                        })
+                    },
+                    _ => (),
+                }
+                let out = rs_event(.ThinkingDelta)
+                out.content_index = Option<u64>.Some(content_index)
+                out.delta = Option<str>.Some(delta.clone())
+                state.events.push(out)
+            },
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "response.reasoning_summary_part.done" {
+        let output_index = bloodpi.providers.openai.get_u64(event, "output_index") ?? 0
+        match rs_find_slot_by_kind(state, output_index, "thinking") {
+            .Some(slot_index) => {
+                let content_index = state.slots[slot_index].content_index
+                match state.message.content[content_index].clone() {
+                    bloodpi.providers.openai.ContentBlock.Thinking(block) => {
+                        state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
+                            thinking: "${block.thinking}\n\n",
+                            thinking_signature: block.thinking_signature,
+                        })
+                    },
+                    _ => (),
+                }
+                let out = rs_event(.ThinkingDelta)
+                out.content_index = Option<u64>.Some(content_index)
+                out.delta = Option<str>.Some("\n\n")
+                state.events.push(out)
+            },
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "response.output_text.delta" || event_type == "response.refusal.delta" {
+        let output_index = bloodpi.providers.openai.get_u64(event, "output_index") ?? 0
+        let delta = bloodpi.providers.openai.get_str(event, "delta") ?? ""
+        match rs_find_slot_by_kind(state, output_index, "text") {
+            .Some(slot_index) => {
+                let content_index = state.slots[slot_index].content_index
+                match state.message.content[content_index].clone() {
+                    bloodpi.providers.openai.ContentBlock.Text(block) => {
+                        state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Text(bloodpi.providers.openai.TextBlock {
+                            text: "${block.text}${delta}",
+                            text_signature: block.text_signature,
+                        })
+                    },
+                    _ => (),
+                }
+                let out = rs_event(.TextDelta)
+                out.content_index = Option<u64>.Some(content_index)
+                out.delta = Option<str>.Some(delta.clone())
+                state.events.push(out)
+            },
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "response.function_call_arguments.delta" {
+        let output_index = bloodpi.providers.openai.get_u64(event, "output_index") ?? 0
+        let delta = bloodpi.providers.openai.get_str(event, "delta") ?? ""
+        match rs_find_slot_by_kind(state, output_index, "toolCall") {
+            .Some(slot_index) => {
+                let content_index = state.slots[slot_index].content_index
+                let raw = "${state.slots[slot_index].raw_args}${delta}"
+                state.slots[slot_index].raw_args = raw.clone()
+                let partial = bloodpi.providers.openai.partial_tool_arguments(raw)
+                rs_set_tool_arguments(mut state, content_index, partial, Option<str>.None)
+                rs_push_tool_delta(mut state, content_index, delta)
+            },
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "response.function_call_arguments.done" {
+        let output_index = bloodpi.providers.openai.get_u64(event, "output_index") ?? 0
+        let item_args = bloodpi.providers.openai.get_str(event, "arguments") ?? ""
+        match rs_find_slot_by_kind(state, output_index, "toolCall") {
+            .Some(slot_index) => {
+                let content_index = state.slots[slot_index].content_index
+                let current = state.slots[slot_index].raw_args.clone()
+                if item_args.starts_with(current) {
+                    let delta = item_args[current.len()..item_args.len()].clone()
+                    if delta.len() > 0 {
+                        let raw = "${current}${delta}"
+                        state.slots[slot_index].raw_args = raw.clone()
+                        let partial = bloodpi.providers.openai.partial_tool_arguments(raw)
+                        rs_set_tool_arguments(mut state, content_index, partial, Option<str>.None)
+                        rs_push_tool_delta(mut state, content_index, delta)
+                    }
+                } else {
+                    state.slots[slot_index].raw_args = item_args.clone()
+                    let partial = bloodpi.providers.openai.partial_tool_arguments(item_args)
+                    rs_set_tool_arguments(mut state, content_index, partial, Option<str>.None)
+                }
+            },
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "response.output_item.done" {
+        let output_index = bloodpi.providers.openai.get_u64(event, "output_index") ?? 0
+        match bloodpi.providers.openai.get_value(event, "item") {
+            .Some(item) => rs_process_output_item_done(mut state, output_index, item),
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "response.completed" || event_type == "response.incomplete" {
+        match bloodpi.providers.openai.get_value(event, "response") {
+            .Some(response) => rs_finalize_response(mut state, model, response),
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "error" {
+        let message = bloodpi.providers.openai.get_str(event, "message") ?? "Unknown error"
+        return Option<str>.Some(message)
+    }
+    if event_type == "response.failed" {
+        state.saw_terminal = true
+        let response = bloodpi.providers.openai.get_value(event, "response") ?? bloodpi.core.json.Value.Null
+        state.message.raw_stop_reason = bloodpi.providers.openai.get_str(response, "status")
+        let error_value = bloodpi.providers.openai.get_value(response, "error")
+        let details = bloodpi.providers.openai.get_value(response, "incomplete_details")
+        let message = match error_value {
+            .Some(err) => {
+                if !err.as_null() {
+                    let code = bloodpi.providers.openai.get_str(err, "code") ?? "unknown"
+                    let detail = bloodpi.providers.openai.get_str(err, "message") ?? "no message"
+                    "${code}: ${detail}"
+                } else {
+                    match details {
+                        .Some(d) => match bloodpi.providers.openai.get_str(d, "reason") {
+                            .Some(reason) => "incomplete: ${reason}",
+                            .None => "Unknown error (no error details in response)",
+                        },
+                        .None => "Unknown error (no error details in response)",
+                    }
+                }
+            },
+            .None => match details {
+                .Some(d) => match bloodpi.providers.openai.get_str(d, "reason") {
+                    .Some(reason) => "incomplete: ${reason}",
+                    .None => "Unknown error (no error details in response)",
+                },
+                .None => "Unknown error (no error details in response)",
+            },
+        }
+        return Option<str>.Some(message)
+    }
+    Option<str>.None
+}
+
+pub fn responses_stream(model: bloodpi.providers.openai.Model, context: bloodpi.providers.openai.Context, options: bloodpi.providers.openai.Options) -> bloodpi.providers.openai.StreamResult needs { std.sys.Process } {
+    let state = rs_state_new(model)
+    match bloodpi.providers.openai.resolve_api_key_error(model, options) {
+        .Some(message) => return rs_error_result(mut state, message),
+        .None => (),
+    }
+    let body = build_responses_request(model, context, options)
+    let body_text = bloodpi.core.json.stringify(body)
+    let headers = build_responses_headers(model, options)
+    let target = bloodpi.providers.openai.resolve_connect_target(model, options)
+    let tls_options = bloodpi.core.tls.Options.new(target.connect_host, target.connect_port, target.ca_file)
+    tls_options.server_name = target.server_name.clone()
+    tls_options.timeout_ms = target.timeout_ms
+    let conn = try {
+        bloodpi.core.tls.connect(tls_options)?
+    } catch {
+        bloodpi.core.tls.Error { kind, operation, detail } => {
+            return rs_error_result(mut state, "Error connecting to provider: ${operation}: ${detail}")
+        },
+    }
+    let request = bloodpi.core.http.Request.new("POST", "${target.base_path}/responses", target.host_header)
+    for header in headers {
+        bloodpi.core.http.Request.header(mut request, header.name, header.value)
+    }
+    request.body = body_text
+    let exchange = try {
+        bloodpi.core.http.send_request(mut conn, request, target.timeout_ms)?
+    } catch {
+        bloodpi.core.http.Error { kind, operation, detail } => {
+            bloodpi.core.tls.close(move conn)
+            return rs_error_result(mut state, "Error reading response: ${operation}: ${detail}")
+        },
+    }
+    let status = exchange.head.status
+    let buf = std.bytes.Bytes.new()
+    let body_state = exchange.state
+    if status < 200 || status >= 300 {
+        let fatal = Option<str>.None
+        loop {
+            let step = bloodpi.core.http.next_body(mut conn, mut body_state, target.timeout_ms, mut buf) catch {
+                bloodpi.core.http.Error { kind, operation, detail } => {
+                    fatal = Option<str>.Some("Error reading response: ${operation}: ${detail}")
+                    break
+                },
+            }
+            match step {
+                .End => break,
+                .Data(_) => (),
+            }
+        }
+        bloodpi.core.tls.close(move conn)
+        match fatal {
+            .Some(message) => return rs_error_result(mut state, message),
+            .None => (),
+        }
+        let body_text_response = buf.into_str_lossy()
+        let extracted = bloodpi.providers.openai.extract_error_body(body_text_response)
+        let prefix = if model.provider == "openai" { "OpenAI API error" } else { "${model.provider} API error" }
+        let error_text = if extracted.len() == 0 {
+            "${prefix} (${status}): ${status} status code (no body)"
+        } else {
+            "${prefix} (${status}): ${extracted}"
+        }
+        return rs_error_result(mut state, error_text)
+    }
+    let start_message = state.message.clone()
+    let start_event = rs_event(.Start)
+    start_event.partial = Option<bloodpi.providers.openai.AssistantMessage>.Some(start_message)
+    state.events.push(start_event)
+    let parser = bloodpi.core.sse.Parser.new()
+    let sse_events: Vec<bloodpi.core.sse.Event> = []
+    let chunk = std.bytes.Bytes.new()
+    let processed: u64 = 0
+    let fatal = Option<str>.None
+    loop {
+        let step = bloodpi.core.http.next_body(mut conn, mut body_state, target.timeout_ms, mut chunk) catch {
+            bloodpi.core.http.Error { kind, operation, detail } => {
+                fatal = Option<str>.Some("Error reading response: ${operation}: ${detail}")
+                break
+            },
+        }
+        match step {
+            .End => break,
+            .Data(_) => {
+                let bytes = std.bytes.Bytes.view_range(chunk, 0, chunk.len())
+                let fed = try {
+                    Option<u64>.Some(bloodpi.core.sse.feed_bytes(mut parser, bytes, mut sse_events)?)
+                } catch {
+                    bloodpi.core.sse.Error { kind, detail } => {
+                        fatal = Option<str>.Some("Error reading response: ${detail}")
+                        Option<u64>.None
+                    },
+                }
+                std.bytes.Bytes.clear(mut chunk)
+                match fed {
+                    .None => break,
+                    .Some(_) => (),
+                }
+                while processed < sse_events.len() {
+                    let data = sse_events[processed].data.clone()
+                    processed += 1
+                    let mark = state.events.len()
+                    let frame_error = rs_process_frame(mut state, model, data)
+                    match frame_error {
+                        .Some(message) => {
+                            fatal = Option<str>.Some(message)
+                            break
+                        },
+                        .None => rs_snapshot(mut state, mark),
+                    }
+                }
+                if fatal.is_some() {
+                    break
+                }
+            },
+        }
+    }
+    if fatal.is_none() {
+        let finished = try {
+            let _ignored = bloodpi.core.sse.finish(mut parser)?
+            Option<bool>.Some(true)
+        } catch {
+            bloodpi.core.sse.Error { kind, detail } => {
+                fatal = Option<str>.Some("Error reading response: ${detail}")
+                Option<bool>.None
+            },
+        }
+        match finished {
+            .None => (),
+            .Some(_) => (),
+        }
+    }
+    bloodpi.core.tls.close(move conn)
+    match fatal {
+        .Some(message) => return rs_error_result(mut state, message),
+        .None => (),
+    }
+    if !state.saw_terminal {
+        return rs_error_result(mut state, "OpenAI Responses stream ended before a terminal response event")
+    }
+    if state.message.stop_reason == .Error {
+        let error_text = match state.message.error_message {
+            .Some(existing) => existing.clone(),
+            .None => "An unknown error occurred",
+        }
+        return rs_error_result(mut state, error_text)
+    }
+    if state.message.stop_reason == .ToolUse {
+        for content_index in state.unfinished {
+            let name = match state.message.content[content_index].clone() {
+                bloodpi.providers.openai.ContentBlock.ToolCall(block) => block.name.clone(),
+                _ => "",
+            }
+            let id = match state.message.content[content_index].clone() {
+                bloodpi.providers.openai.ContentBlock.ToolCall(block) => block.id.clone(),
+                _ => "",
+            }
+            return rs_error_result(mut state, "OpenAI Responses stream completed with an unfinished tool call: ${name} (${id})")
+        }
+    }
+    let done_event = rs_event(.Done)
+    done_event.reason = Option<bloodpi.providers.openai.StopReason>.Some(state.message.stop_reason)
+    done_event.message = Option<bloodpi.providers.openai.AssistantMessage>.Some(state.message.clone())
+    state.events.push(done_event)
+    rs_result(state)
+}

@@ -1,0 +1,2385 @@
+namespace bloodpi.providers.openai
+
+// OpenAI Chat Completions transport, shared provider types and protocol helpers.
+// Request shaping and streaming event semantics follow pi-ai 1.12.0.
+
+const PROMPT_CACHE_KEY_MAX: u64 = 64
+const MAX_ERROR_BODY_CHARS: u64 = 4000
+const DEFAULT_TIMEOUT_MS: u64 = 10_000
+
+@derive(Copy, Eq)
+pub enum StopReason {
+    Pending,
+    Stop,
+    Length,
+    ToolUse,
+    Error,
+    Aborted,
+}
+
+pub fn StopReason.label(reason: StopReason) -> str {
+    match reason {
+        .Pending => "pending",
+        .Stop => "stop",
+        .Length => "length",
+        .ToolUse => "toolUse",
+        .Error => "error",
+        .Aborted => "aborted",
+    }
+}
+
+pub struct Cost {
+    pub input: str,
+    pub output: str,
+    pub cache_read: str,
+    pub cache_write: str,
+    pub total: str,
+    pub has_total_from_provider: bool,
+}
+
+pub struct Usage {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub total_tokens: u64,
+    pub reasoning: Option<u64>,
+    pub cost: Cost,
+}
+
+pub struct TextBlock {
+    pub text: str,
+    pub text_signature: Option<str>,
+}
+
+pub struct ThinkingBlock {
+    pub thinking: str,
+    pub thinking_signature: Option<str>,
+}
+
+pub struct ToolCallBlock {
+    pub id: str,
+    pub name: str,
+    pub arguments: bloodpi.core.json.Value,
+    pub arguments_error: Option<str>,
+    pub item_namespace: Option<str>,
+}
+
+pub enum ContentBlock {
+    Text(TextBlock),
+    Thinking(ThinkingBlock),
+    ToolCall(ToolCallBlock),
+}
+
+pub struct AssistantMessage {
+    pub content: Vec<ContentBlock>,
+    pub api: str,
+    pub provider: str,
+    pub model: str,
+    pub usage: Usage,
+    pub stop_reason: StopReason,
+    pub response_id: Option<str>,
+    pub response_model: Option<str>,
+    pub raw_stop_reason: Option<str>,
+    pub error_message: Option<str>,
+}
+
+@derive(Copy, Eq)
+pub enum EventKind {
+    Start,
+    TextStart,
+    TextDelta,
+    TextEnd,
+    ThinkingStart,
+    ThinkingDelta,
+    ThinkingEnd,
+    ToolCallStart,
+    ToolCallDelta,
+    ToolCallEnd,
+    Done,
+    Error,
+}
+
+pub struct Event {
+    pub kind: EventKind,
+    pub content_index: Option<u64>,
+    pub delta: Option<str>,
+    pub content: Option<str>,
+    pub tool_call: Option<ToolCallBlock>,
+    pub reason: Option<StopReason>,
+    pub partial: Option<AssistantMessage>,
+    pub message: Option<AssistantMessage>,
+    pub error: Option<AssistantMessage>,
+}
+
+pub struct StreamResult {
+    pub events: Vec<Event>,
+    pub message: AssistantMessage,
+}
+
+pub struct HeaderPair {
+    pub name: str,
+    pub value: str,
+}
+
+pub struct Pricing {
+    pub input: str,
+    pub output: str,
+    pub cache_read: str,
+    pub cache_write: str,
+}
+
+pub struct Model {
+    pub id: str,
+    pub provider: str,
+    pub api: str,
+    pub base_url: str,
+    pub reasoning: bool,
+    pub input: Vec<str>,
+    pub cost: Pricing,
+    pub context_window: u64,
+    pub max_tokens: u64,
+    pub supports_developer_role: bool,
+    pub supports_strict_mode: bool,
+    pub supports_store: bool,
+    pub supports_usage_in_streaming: bool,
+    pub supports_finish_reason: bool,
+    pub supports_long_cache_retention: bool,
+    pub supports_max_output_tokens: bool,
+    pub thinking_off: Option<str>,
+}
+
+pub struct ModelSeed {
+    pub id: str,
+    pub provider: str,
+    pub api: str,
+    pub base_url: str,
+}
+
+pub fn Model.new(seed: ModelSeed, reasoning: bool, input: Vec<str>) -> Model {
+    let openai_host = seed.provider == "openai" || seed.base_url.contains("api.openai.com")
+    Model {
+        id: seed.id.clone(),
+        provider: seed.provider.clone(),
+        api: seed.api.clone(),
+        base_url: seed.base_url.clone(),
+        reasoning: reasoning,
+        input: input.clone(),
+        cost: Pricing { input: "0", output: "0", cache_read: "0", cache_write: "0" },
+        context_window: 128000,
+        max_tokens: 16384,
+        supports_developer_role: openai_host,
+        supports_strict_mode: false,
+        supports_store: true,
+        supports_usage_in_streaming: true,
+        supports_finish_reason: true,
+        supports_long_cache_retention: true,
+        supports_max_output_tokens: true,
+        thinking_off: Option<str>.None,
+    }
+}
+
+pub struct TransportOverride {
+    pub connect_host: str,
+    pub connect_port: u16,
+    pub server_name: str,
+    pub ca_file: str,
+    pub timeout_ms: u64,
+}
+
+pub struct Options {
+    pub api_key: str,
+    pub headers: Vec<HeaderPair>,
+    pub max_tokens: Option<u64>,
+    pub temperature: Option<str>,
+    pub tool_choice: Option<str>,
+    pub reasoning_effort: Option<str>,
+    pub reasoning_summary: Option<str>,
+    pub session_id: Option<str>,
+    pub cache_retention: Option<str>,
+    pub timeout_ms: u64,
+    pub transport: Option<TransportOverride>,
+}
+
+pub fn Options.new(api_key: str) -> Options {
+    Options {
+        api_key: api_key.clone(),
+        headers: [],
+        max_tokens: Option<u64>.None,
+        temperature: Option<str>.None,
+        tool_choice: Option<str>.None,
+        reasoning_effort: Option<str>.None,
+        reasoning_summary: Option<str>.None,
+        session_id: Option<str>.None,
+        cache_retention: Option<str>.None,
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+        transport: Option<TransportOverride>.None,
+    }
+}
+
+pub struct ImageBlock {
+    pub data: str,
+    pub mime_type: str,
+}
+
+pub enum UserPart {
+    Text(str),
+    Image(ImageBlock),
+}
+
+pub enum UserContent {
+    Plain(str),
+    Parts(Vec<UserPart>),
+}
+
+pub struct UserMessage {
+    pub content: UserContent,
+}
+
+pub enum ToolResultPart {
+    Text(str),
+    Image(ImageBlock),
+}
+
+pub struct ToolResultMessage {
+    pub tool_call_id: str,
+    pub tool_name: str,
+    pub content: Vec<ToolResultPart>,
+}
+
+pub enum ConversationMessage {
+    User(UserMessage),
+    Assistant(AssistantMessage),
+    ToolResult(ToolResultMessage),
+}
+
+pub struct ContextTool {
+    pub name: str,
+    pub description: str,
+    pub parameters: bloodpi.core.json.Value,
+}
+
+pub struct Context {
+    pub system_prompt: str,
+    pub messages: Vec<ConversationMessage>,
+    pub tools: Vec<ContextTool>,
+}
+
+pub fn Context.empty() -> Context {
+    Context { system_prompt: "", messages: [], tools: [] }
+}
+
+pub fn empty_usage() -> Usage {
+    Usage {
+        input: 0,
+        output: 0,
+        cache_read: 0,
+        cache_write: 0,
+        total_tokens: 0,
+        reasoning: Option<u64>.None,
+        cost: Cost { input: "0", output: "0", cache_read: "0", cache_write: "0", total: "0", has_total_from_provider: false },
+    }
+}
+
+pub fn new_assistant_message(model: Model) -> AssistantMessage {
+    AssistantMessage {
+        content: [],
+        api: model.api.clone(),
+        provider: model.provider.clone(),
+        model: model.id.clone(),
+        usage: empty_usage(),
+        stop_reason: .Pending,
+        response_id: Option<str>.None,
+        response_model: Option<str>.None,
+        raw_stop_reason: Option<str>.None,
+        error_message: Option<str>.None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JSON serialization
+
+priv fn jstr(value: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.String(value.clone())
+}
+
+priv fn jnum_u64(value: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.config.json_number_u64(value)
+}
+
+priv fn jbool(value: bool) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Bool(value)
+}
+
+priv fn jobj(o: bloodpi.core.json.Object) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Object(o.clone())
+}
+
+priv fn jarr(items: Vec<bloodpi.core.json.Value>) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Array(items.clone())
+}
+
+pub fn option_str_json(value: Option<str>) -> bloodpi.core.json.Value {
+    match value {
+        .Some(text) => jstr(text),
+        .None => bloodpi.core.json.Value.Null,
+    }
+}
+
+fn push_opt_str(mut o: bloodpi.core.json.Object, key: str, value: Option<str>) {
+    match value {
+        .Some(text) => o.push(key, jstr(text)),
+        .None => (),
+    }
+}
+
+fn push_opt_u64(mut o: bloodpi.core.json.Object, key: str, value: Option<u64>) {
+    match value {
+        .Some(number) => o.push(key, jnum_u64(number)),
+        .None => (),
+    }
+}
+
+pub fn usage_json(usage: Usage) -> bloodpi.core.json.Value {
+    let o = bloodpi.core.json.Object.new()
+    o.push("input", jnum_u64(usage.input))
+    o.push("output", jnum_u64(usage.output))
+    o.push("cacheRead", jnum_u64(usage.cache_read))
+    o.push("cacheWrite", jnum_u64(usage.cache_write))
+    match usage.reasoning {
+        .Some(value) => o.push("reasoning", jnum_u64(value)),
+        .None => (),
+    }
+    o.push("totalTokens", jnum_u64(usage.total_tokens))
+    let c = bloodpi.core.json.Object.new()
+    c.push("input", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: usage.cost.input.clone() }))
+    c.push("output", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: usage.cost.output.clone() }))
+    c.push("cacheRead", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: usage.cost.cache_read.clone() }))
+    c.push("cacheWrite", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: usage.cost.cache_write.clone() }))
+    c.push("total", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: usage.cost.total.clone() }))
+    if usage.cost.has_total_from_provider {
+        c.push("totalFromProvider", jbool(false))
+    }
+    o.push("cost", jobj(c))
+    jobj(o)
+}
+
+pub fn content_block_json(block: ContentBlock, normalize_tool_error: bool) -> bloodpi.core.json.Value {
+    match block {
+        .Text(text) => {
+            let o = bloodpi.core.json.Object.new()
+            o.push("type", jstr("text"))
+            o.push("text", jstr(text.text))
+            push_opt_str(mut o, "textSignature", text.text_signature)
+            jobj(o)
+        },
+        .Thinking(thinking) => {
+            let o = bloodpi.core.json.Object.new()
+            o.push("type", jstr("thinking"))
+            o.push("thinking", jstr(thinking.thinking))
+            push_opt_str(mut o, "thinkingSignature", thinking.thinking_signature)
+            jobj(o)
+        },
+        .ToolCall(call) => tool_call_json(call, normalize_tool_error),
+    }
+}
+
+pub fn tool_call_json(call: ToolCallBlock, normalize_error: bool) -> bloodpi.core.json.Value {
+    let o = bloodpi.core.json.Object.new()
+    o.push("type", jstr("toolCall"))
+    o.push("id", jstr(call.id))
+    o.push("name", jstr(call.name))
+    o.push("arguments", call.arguments)
+    match call.arguments_error {
+        .Some(detail) => {
+            if normalize_error {
+                o.push("argumentsError", jstr("<argumentsError>"))
+            } else {
+                o.push("argumentsError", jstr(detail))
+            }
+        },
+        .None => (),
+    }
+    match call.item_namespace {
+        .Some(ns) => o.push("namespace", jstr(ns)),
+        .None => (),
+    }
+    jobj(o)
+}
+
+pub fn message_json(message: AssistantMessage) -> bloodpi.core.json.Value {
+    let o = bloodpi.core.json.Object.new()
+    o.push("role", jstr("assistant"))
+    let items: Vec<bloodpi.core.json.Value> = []
+    for block in message.content {
+        items.push(content_block_json(block, false))
+    }
+    o.push("content", jarr(items))
+    o.push("api", jstr(message.api))
+    o.push("provider", jstr(message.provider))
+    o.push("model", jstr(message.model))
+    o.push("usage", usage_json(message.usage))
+    o.push("stopReason", jstr(message.stop_reason.label()))
+    push_opt_str(mut o, "responseId", message.response_id)
+    push_opt_str(mut o, "responseModel", message.response_model)
+    push_opt_str(mut o, "rawStopReason", message.raw_stop_reason)
+    push_opt_str(mut o, "errorMessage", message.error_message)
+    jobj(o)
+}
+
+pub fn event_json(event: Event) -> bloodpi.core.json.Value {
+    let o = bloodpi.core.json.Object.new()
+    match event.kind {
+        .Start => {
+            o.push("type", jstr("start"))
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .TextStart => {
+            o.push("type", jstr("text_start"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .TextDelta => {
+            o.push("type", jstr("text_delta"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            push_opt_str(mut o, "delta", event.delta)
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .TextEnd => {
+            o.push("type", jstr("text_end"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            push_opt_str(mut o, "content", event.content)
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .ThinkingStart => {
+            o.push("type", jstr("thinking_start"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .ThinkingDelta => {
+            o.push("type", jstr("thinking_delta"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            push_opt_str(mut o, "delta", event.delta)
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .ThinkingEnd => {
+            o.push("type", jstr("thinking_end"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            push_opt_str(mut o, "content", event.content)
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .ToolCallStart => {
+            o.push("type", jstr("toolcall_start"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .ToolCallDelta => {
+            o.push("type", jstr("toolcall_delta"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            push_opt_str(mut o, "delta", event.delta)
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .ToolCallEnd => {
+            o.push("type", jstr("toolcall_end"))
+            push_opt_u64(mut o, "contentIndex", event.content_index)
+            match event.tool_call {
+                .Some(call) => o.push("toolCall", tool_call_json(call, true)),
+                .None => (),
+            }
+            match event.partial {
+                .Some(message) => o.push("partial", message_json(message)),
+                .None => (),
+            }
+        },
+        .Done => {
+            o.push("type", jstr("done"))
+            match event.reason {
+                .Some(reason) => o.push("reason", jstr(reason.label())),
+                .None => (),
+            }
+            match event.message {
+                .Some(message) => o.push("message", message_json(message)),
+                .None => (),
+            }
+        },
+        .Error => {
+            o.push("type", jstr("error"))
+            match event.reason {
+                .Some(reason) => o.push("reason", jstr(reason.label())),
+                .None => (),
+            }
+            match event.error {
+                .Some(message) => o.push("error", message_json(message)),
+                .None => (),
+            }
+        },
+    }
+    jobj(o)
+}
+
+pub fn events_json(events: Vec<Event>) -> bloodpi.core.json.Value {
+    let items: Vec<bloodpi.core.json.Value> = []
+    for event in events {
+        items.push(event_json(event))
+    }
+    jarr(items)
+}
+
+pub fn stream_result_json(result: StreamResult) -> bloodpi.core.json.Value {
+    let o = bloodpi.core.json.Object.new()
+    o.push("events", events_json(result.events))
+    o.push("message", message_json(result.message))
+    jobj(o)
+}
+
+// ---------------------------------------------------------------------------
+// JSON access helpers
+
+pub fn get_value(value: bloodpi.core.json.Value, key: str) -> Option<bloodpi.core.json.Value> {
+    match value {
+        bloodpi.core.json.Value.Object(o) => bloodpi.core.json.Object.get(o, key),
+        _ => .None,
+    }
+}
+
+pub fn get_str(value: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match get_value(value, key) {
+        .Some(found) => found.as_str(),
+        .None => .None,
+    }
+}
+
+pub fn get_bool(value: bloodpi.core.json.Value, key: str) -> Option<bool> {
+    match get_value(value, key) {
+        .Some(found) => found.as_bool(),
+        .None => .None,
+    }
+}
+
+pub fn get_u64(value: bloodpi.core.json.Value, key: str) -> Option<u64> {
+    match get_value(value, key) {
+        .Some(found) => match found.as_number_text() {
+            .Some(raw) => parse_u64_text(raw),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn parse_u64_text(raw: str) -> Option<u64> {
+    let value = try {
+        std.text.parse_u64(raw.trim())?
+    } catch {
+        std.Malformed { .. } => return Option<u64>.None,
+        std.Overflow { .. } => return Option<u64>.None,
+    }
+    Option<u64>.Some(value)
+}
+
+fn parse_u64_default(raw: str) -> u64 {
+    parse_u64_text(raw) ?? 0
+}
+
+// ---------------------------------------------------------------------------
+// Cost arithmetic (decimal string math, matching JS number formatting for normal rates)
+
+fn is_digit_byte(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn repeat_zero(count: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for _ in 0..count {
+        std.bytes.Bytes.push_byte(mut out, 48)
+    }
+    out.into_str_lossy()
+}
+
+priv fn trim_decimal(text: str) -> str {
+    if !text.contains(".") {
+        return text.clone()
+    }
+    let end = text.len()
+    let mut_end = end
+    loop {
+        if mut_end <= 0 {
+            break
+        }
+        if text.byte(mut_end - 1) == 48 {
+            mut_end = mut_end - 1
+            continue
+        }
+        break
+    }
+    if mut_end > 0 && text.byte(mut_end - 1) == 46 {
+        mut_end = mut_end - 1
+    }
+    if mut_end == 0 {
+        return "0"
+    }
+    let result = text[0..mut_end].clone()
+    if result == "" || result == "-" {
+        return "0"
+    }
+    result
+}
+
+pub fn cost_for_tokens(tokens: u64, rate_raw: str) -> str {
+    let raw = rate_raw.trim()
+    if raw == "" || tokens == 0 {
+        return "0"
+    }
+    let digits: u64 = 0
+    let frac_digits: u64 = 0
+    let seen_dot = false
+    let seen_digit = false
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b == 45 {
+            continue
+        }
+        if b == 46 {
+            if seen_dot {
+                return "0"
+            }
+            seen_dot = true
+            continue
+        }
+        if !is_digit_byte(b) {
+            return "0"
+        }
+        seen_digit = true
+        let digit: u64 = (b - 48).to_u64()
+        if digits > (1_000_000_000_000_000_000 - digit) / 10 {
+            return "0"
+        }
+        digits = digits * 10 + digit
+        if seen_dot {
+            frac_digits += 1
+        }
+    }
+    if !seen_digit || digits == 0 {
+        return "0"
+    }
+    if tokens > u64_max() / digits {
+        return "0"
+    }
+    let product = tokens * digits
+    let scale = frac_digits + 6
+    let digits_text = "${product}"
+    if product == 0 {
+        return "0"
+    }
+    if digits_text.len() <= scale {
+        let zeros = repeat_zero(scale - digits_text.len())
+        let fraction = "${zeros}${digits_text}"
+        return trim_decimal("0.${fraction}")
+    }
+    let cut = digits_text.len() - scale
+    let whole = digits_text[0..cut].clone()
+    let fraction = digits_text[cut..digits_text.len()].clone()
+    if fraction.len() == 0 {
+        return whole
+    }
+    trim_decimal("${whole}.${fraction}")
+}
+
+fn u64_max() -> u64 {
+    18446744073709551615
+}
+
+pub fn calculate_cost(model: Model, usage: Usage) -> Usage {
+    let input_cost = cost_for_tokens(usage.input, model.cost.input)
+    let output_cost = cost_for_tokens(usage.output, model.cost.output)
+    let cache_read_cost = cost_for_tokens(usage.cache_read, model.cost.cache_read)
+    let cache_write_cost = cost_for_tokens(usage.cache_write, model.cost.cache_write)
+    let total = add_decimals(add_decimals(input_cost, output_cost), add_decimals(cache_read_cost, cache_write_cost))
+    let mut_usage = usage.clone()
+    mut_usage.cost = Cost {
+        input: input_cost,
+        output: output_cost,
+        cache_read: cache_read_cost,
+        cache_write: cache_write_cost,
+        total: total.clone(),
+        has_total_from_provider: true,
+    }
+    mut_usage
+}
+
+pub fn add_decimals(a: str, b: str) -> str {
+    let left = trim_trailing_zeroes(a)
+    let right = trim_trailing_zeroes(b)
+    let left_parts = split_decimal(left)
+    let right_parts = split_decimal(right)
+    let left_frac_len = left_parts.after.len()
+    let right_frac_len = right_parts.after.len()
+    let frac_len = if left_frac_len > right_frac_len { left_frac_len } else { right_frac_len }
+    let left_padded = "${left_parts.before}${left_parts.after}${repeat_zero(frac_len - left_frac_len)}"
+    let right_padded = "${right_parts.before}${right_parts.after}${repeat_zero(frac_len - right_frac_len)}"
+    let sum_digits = add_integer_strings(left_padded, right_padded)
+    if frac_len == 0 {
+        return trim_integer_zeros(sum_digits)
+    }
+    if sum_digits.len() <= frac_len {
+        let zeros = repeat_zero(frac_len - sum_digits.len())
+        return trim_decimal("0.${zeros}${sum_digits}")
+    }
+    let cut = sum_digits.len() - frac_len
+    let whole = trim_integer_zeros(sum_digits[0..cut].clone())
+    let frac = sum_digits[cut..sum_digits.len()].clone()
+    if whole == "0" && frac == "0" {
+        return "0"
+    }
+    trim_decimal("${whole}.${frac}")
+}
+
+priv struct DecimalParts {
+    before: str,
+    after: str,
+}
+
+priv fn split_decimal(text: str) -> DecimalParts {
+    let dot_index: Option<u64> = Option<u64>.None
+    for i in 0..text.len() {
+        if text.byte(i) == 46 {
+            dot_index = Option<u64>.Some(i)
+            break
+        }
+    }
+    match dot_index {
+        .Some(at) => DecimalParts { before: text[0..at].clone(), after: text[at + 1..text.len()].clone() },
+        .None => DecimalParts { before: text.clone(), after: "" },
+    }
+}
+
+priv fn trim_trailing_zeroes(text: str) -> str {
+    let end = text.len()
+    let mut_end = end
+    loop {
+        if mut_end <= 0 {
+            break
+        }
+        if text.byte(mut_end - 1) == 48 && text.contains(".") {
+            mut_end = mut_end - 1
+            continue
+        }
+        break
+    }
+    if mut_end > 0 && text.byte(mut_end - 1) == 46 {
+        mut_end = mut_end - 1
+    }
+    if mut_end == 0 {
+        return "0"
+    }
+    text[0..mut_end].clone()
+}
+
+priv fn trim_integer_zeros(text: str) -> str {
+    let mut_start: u64 = 0
+    loop {
+        if mut_start + 1 >= text.len() {
+            break
+        }
+        if text.byte(mut_start) == 48 {
+            mut_start += 1
+            continue
+        }
+        break
+    }
+    if mut_start == 0 {
+        return text.clone()
+    }
+    text[mut_start..text.len()].clone()
+}
+
+priv fn add_integer_strings(a: str, b: str) -> str {
+    let width = if a.len() > b.len() { a.len() } else { b.len() }
+    let out = std.bytes.Bytes.new()
+    for i in 0..width {
+        std.bytes.Bytes.push_byte(mut out, 48)
+    }
+    let result = out.into_str_lossy()
+    let chars: Vec<u8> = []
+    for i in 0..result.len() {
+        chars.push(result.byte(i))
+    }
+    let mut_carry: u64 = 0
+    let mut_idx: u64 = 0
+    loop {
+        if mut_idx >= width {
+            break
+        }
+        let ia = if a.len() > mut_idx { a.byte(a.len() - 1 - mut_idx) } else { 48 }
+        let ib = if b.len() > mut_idx { b.byte(b.len() - 1 - mut_idx) } else { 48 }
+        let da = if is_digit_byte(ia) { (ia - 48).to_u64() } else { 0 }
+        let db = if is_digit_byte(ib) { (ib - 48).to_u64() } else { 0 }
+        let sum = da + db + mut_carry
+        let digit = (sum % 10).to_u8() + 48
+        let pos = width - 1 - mut_idx
+        chars[pos] = digit
+        mut_carry = sum / 10
+        mut_idx += 1
+    }
+    let final_out = std.bytes.Bytes.new()
+    std.bytes.Bytes.push_byte(mut final_out, 49)
+    for c in chars {
+        std.bytes.Bytes.push_byte(mut final_out, c)
+    }
+    let raw = final_out.into_str_lossy()
+    if mut_carry > 0 {
+        return raw
+    }
+    raw[1..raw.len()].clone()
+}
+
+// ---------------------------------------------------------------------------
+// URL and headers
+
+pub struct UrlParts {
+    pub host: str,
+    pub port: u16,
+    pub base_path: str,
+}
+
+pub fn parse_base_url(base_url: str) -> UrlParts {
+    let rest = if base_url.starts_with("https://") {
+        base_url[8..base_url.len()].clone()
+    } else if base_url.starts_with("http://") {
+        base_url[7..base_url.len()].clone()
+    } else {
+        base_url.clone()
+    }
+    let slash: Option<u64> = Option<u64>.None
+    for i in 0..rest.len() {
+        if rest.byte(i) == 47 {
+            slash = Option<u64>.Some(i)
+            break
+        }
+    }
+    let (authority, path) = match slash {
+        .Some(at) => (rest[0..at].clone(), rest[at..rest.len()].clone()),
+        .None => (rest.clone(), ""),
+    }
+    let colon: Option<u64> = Option<u64>.None
+    for i in 0..authority.len() {
+        if authority.byte(i) == 58 {
+            colon = Option<u64>.Some(i)
+            break
+        }
+    }
+    let default_port: u16 = if base_url.starts_with("http://") { 80 } else { 443 }
+    let (host, port) = match colon {
+        .Some(at) => {
+            let parsed_port = parse_u64_text(authority[at + 1..authority.len()].clone()) ?? 443
+            let p: u16 = if parsed_port > 0 && parsed_port <= 65535 { parsed_port.to_u16() } else { 443 }
+            (authority[0..at].clone(), p)
+        },
+        .None => (authority.clone(), default_port),
+    }
+    let mut_base = path.clone()
+    loop {
+        if mut_base.len() > 0 && mut_base.byte(mut_base.len() - 1) == 47 {
+            mut_base = mut_base[0..mut_base.len() - 1].clone()
+            continue
+        }
+        break
+    }
+    UrlParts { host: host, port: port, base_path: mut_base }
+}
+
+pub fn request_path(base_url: str, endpoint: str) -> str {
+    let parts = parse_base_url(base_url)
+    "${parts.base_path}${endpoint}"
+}
+
+pub fn clamp_prompt_cache_key(key: str) -> str {
+    if key.len() <= PROMPT_CACHE_KEY_MAX {
+        return key.clone()
+    }
+    key[0..PROMPT_CACHE_KEY_MAX].clone()
+}
+
+pub fn resolve_cache_retention(options: Options) -> str {
+    match options.cache_retention {
+        .Some(value) => value.clone(),
+        .None => "short",
+    }
+}
+
+pub fn chat_prompt_cache_supported(model: Model, retention: str) -> bool {
+    if retention == "none" {
+        return false
+    }
+    if model.base_url.contains("api.openai.com") {
+        return true
+    }
+    retention == "long" && model.supports_long_cache_retention
+}
+
+pub fn truncate_error_text(text: str, max_chars: u64) -> str {
+    if text.len() <= max_chars {
+        return text.clone()
+    }
+    let prefix = text[0..max_chars].clone()
+    let removed = text.len() - max_chars
+    "${prefix}... [truncated ${removed} chars]"
+}
+
+pub fn extract_error_body(body_text: str) -> str {
+    let trimmed = body_text.trim()
+    if trimmed == "" {
+        return ""
+    }
+    let value = try {
+        bloodpi.core.json.parse(trimmed)?
+    } catch {
+        bloodpi.core.json.Error { .. } => bloodpi.core.json.Value.Null,
+    }
+    let selected = match get_value(value, "error") {
+        .Some(inner) => match inner {
+            bloodpi.core.json.Value.Object(o) => {
+                if o.len() > 0 {
+                    inner
+                } else {
+                    bloodpi.core.json.Value.String(trimmed.clone())
+                }
+            },
+            _ => bloodpi.core.json.Value.String(trimmed.clone()),
+        },
+        .None => bloodpi.core.json.Value.String(trimmed.clone()),
+    }
+    let serialized = match selected {
+        bloodpi.core.json.Value.String(s) => s,
+        _ => bloodpi.core.json.stringify(selected),
+    }
+    truncate_error_text(serialized, MAX_ERROR_BODY_CHARS)
+}
+
+// ---------------------------------------------------------------------------
+// Tool call argument parsing and tolerant partial snapshots
+
+pub struct ParsedArguments {
+    pub arguments: bloodpi.core.json.Value,
+    pub error: Option<str>,
+}
+
+pub fn empty_object_value() -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Object(bloodpi.core.json.Object.new())
+}
+
+priv fn json_error_message(raw: str, err: bloodpi.core.json.Error) -> str {
+    let in_string = false
+    let escaped = false
+    let line: u64 = 1
+    let last_line_start: u64 = 0
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if in_string {
+            if escaped {
+                escaped = false
+            } else if b == 92 {
+                escaped = true
+            } else if b == 34 {
+                in_string = false
+            }
+        } else {
+            if b == 34 {
+                in_string = true
+            } else if b == 10 {
+                line += 1
+                last_line_start = i + 1
+            }
+        }
+    }
+    if in_string {
+        let position = raw.len()
+        let column = position - last_line_start + 1
+        return "Unterminated string in JSON at position ${position} (line ${line} column ${column})"
+    }
+    let position = err.offset
+    let column = position - last_line_start + 1
+    "Unexpected token in JSON at position ${position} (line ${line} column ${column})"
+}
+
+pub fn parse_tool_arguments(raw: str) -> ParsedArguments {
+    if raw.trim() == "" {
+        return ParsedArguments { arguments: empty_object_value(), error: Option<str>.None }
+    }
+    let captured = bloodpi.core.json.Error { kind: bloodpi.core.json.ErrorKind.InvalidSyntax, offset: 0, path: "", detail: "" }
+    let parsed_opt = try {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(raw)?)
+    } catch {
+        bloodpi.core.json.Error { kind, offset, path, detail } => {
+            captured = bloodpi.core.json.Error { kind: kind, offset: offset, path: path, detail: detail }
+            Option<bloodpi.core.json.Value>.None
+        },
+    }
+    match parsed_opt {
+        .Some(value) => match value {
+            bloodpi.core.json.Value.Object(o) => ParsedArguments { arguments: bloodpi.core.json.Value.Object(o), error: Option<str>.None },
+            _ => {
+                let detail = "Tool arguments must be a JSON object\n\nReceived arguments:\n${raw}"
+                ParsedArguments { arguments: empty_object_value(), error: .Some(detail) }
+            },
+        },
+        .None => {
+            let message = json_error_message(raw, captured)
+            let detail = "${message}\n\nReceived arguments:\n${raw}"
+            ParsedArguments { arguments: empty_object_value(), error: .Some(detail) }
+        },
+    }
+}
+
+priv fn partial_decode_string(raw: str, quote_pos: u64) -> (str, u64, bool) {
+    let out = std.bytes.Bytes.new()
+    let mut_i = quote_pos + 1
+    loop {
+        if mut_i >= raw.len() {
+            return (out.into_str_lossy(), mut_i, false)
+        }
+        let b = raw.byte(mut_i)
+        if b == 34 {
+            return (out.into_str_lossy(), mut_i + 1, true)
+        }
+        if b == 92 {
+            if mut_i + 1 >= raw.len() {
+                return (out.into_str_lossy(), mut_i + 1, false)
+            }
+            let esc = raw.byte(mut_i + 1)
+            match esc {
+                34 => std.bytes.Bytes.push_byte(mut out, 34),
+                92 => std.bytes.Bytes.push_byte(mut out, 92),
+                47 => std.bytes.Bytes.push_byte(mut out, 47),
+                98 => std.bytes.Bytes.push_byte(mut out, 8),
+                102 => std.bytes.Bytes.push_byte(mut out, 12),
+                110 => std.bytes.Bytes.push_byte(mut out, 10),
+                114 => std.bytes.Bytes.push_byte(mut out, 13),
+                116 => std.bytes.Bytes.push_byte(mut out, 9),
+                117 => {
+                    if mut_i + 5 < raw.len() {
+                        let hex = raw[mut_i + 2..mut_i + 6].clone()
+                        let parsed = parse_hex_u32(hex)
+                        match parsed {
+                            .Some(code) => {
+                                let piece = encode_codepoint(code)
+                                for j in 0..piece.len() {
+                                    std.bytes.Bytes.push_byte(mut out, piece.byte(j))
+                                }
+                                mut_i += 4
+                            },
+                            .None => (),
+                        }
+                    }
+                },
+                _ => {
+                    std.bytes.Bytes.push_byte(mut out, 92)
+                    std.bytes.Bytes.push_byte(mut out, esc)
+                },
+            }
+            mut_i += 2
+            continue
+        }
+        std.bytes.Bytes.push_byte(mut out, b)
+        mut_i += 1
+    }
+    ("", mut_i, false)
+}
+
+priv fn parse_hex_u32(hex: str) -> Option<u32> {
+    if hex.len() != 4 {
+        return .None
+    }
+    let value: u32 = 0
+    for i in 0..4 {
+        let b = hex.byte(i)
+        let digit: u32 = if b >= 48 && b <= 57 {
+            (b - 48).to_u32()
+        } else if b >= 65 && b <= 70 {
+            (b - 55).to_u32()
+        } else if b >= 97 && b <= 102 {
+            (b - 87).to_u32()
+        } else {
+            return .None
+        }
+        value = value * 16 + digit
+    }
+    .Some(value)
+}
+
+priv fn encode_codepoint(code: u32) -> str {
+    let buf = std.bytes.Bytes.new()
+    if code <= 127 {
+        std.bytes.Bytes.push_byte(mut buf, code.to_u8())
+    } else if code <= 2047 {
+        std.bytes.Bytes.push_byte(mut buf, (192 + (code >> 6)).to_u8())
+        std.bytes.Bytes.push_byte(mut buf, (128 + (code & 63)).to_u8())
+    } else {
+        std.bytes.Bytes.push_byte(mut buf, (224 + (code >> 12)).to_u8())
+        std.bytes.Bytes.push_byte(mut buf, (128 + ((code >> 6) & 63)).to_u8())
+        std.bytes.Bytes.push_byte(mut buf, (128 + (code & 63)).to_u8())
+    }
+    buf.into_str_lossy()
+}
+
+pub fn partial_tool_arguments(raw: str) -> bloodpi.core.json.Value {
+    if raw.trim() == "" {
+        return empty_object_value()
+    }
+    let strict_opt = try {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(raw)?)
+    } catch {
+        bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+    }
+    match strict_opt {
+        .Some(value) => match value {
+            bloodpi.core.json.Value.Object(o) => return bloodpi.core.json.Value.Object(o),
+            _ => return empty_object_value(),
+        },
+        .None => (),
+    }
+    let result = bloodpi.core.json.Object.new()
+    let mut_i: u64 = 0
+    loop {
+        if mut_i >= raw.len() {
+            return bloodpi.core.json.Value.Object(result)
+        }
+        let b = raw.byte(mut_i)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            mut_i += 1
+            continue
+        }
+        break
+    }
+    if mut_i >= raw.len() || raw.byte(mut_i) != 123 {
+        return empty_object_value()
+    }
+    mut_i += 1
+    loop {
+        if mut_i >= raw.len() {
+            break
+        }
+        while mut_i < raw.len() {
+            let b = raw.byte(mut_i)
+            if b == 32 || b == 9 || b == 10 || b == 13 || b == 44 {
+                mut_i += 1
+                continue
+            }
+            break
+        }
+        if mut_i >= raw.len() || raw.byte(mut_i) == 125 {
+            break
+        }
+        if raw.byte(mut_i) != 34 {
+            break
+        }
+        let key_decoded = partial_decode_string(raw, mut_i)
+        let key = key_decoded.0
+        mut_i = key_decoded.1
+        if !key_decoded.2 {
+            break
+        }
+        while mut_i < raw.len() && (raw.byte(mut_i) == 32 || raw.byte(mut_i) == 9 || raw.byte(mut_i) == 10 || raw.byte(mut_i) == 13) {
+            mut_i += 1
+        }
+        if mut_i >= raw.len() || raw.byte(mut_i) != 58 {
+            break
+        }
+        mut_i += 1
+        while mut_i < raw.len() && (raw.byte(mut_i) == 32 || raw.byte(mut_i) == 9 || raw.byte(mut_i) == 10 || raw.byte(mut_i) == 13) {
+            mut_i += 1
+        }
+        if mut_i >= raw.len() {
+            break
+        }
+        let vb = raw.byte(mut_i)
+        if vb == 34 {
+            let decoded = partial_decode_string(raw, mut_i)
+            let value = decoded.0
+            mut_i = decoded.1
+            result.push(key, jstr(value))
+            if !decoded.2 {
+                break
+            }
+            continue
+        }
+        let start = mut_i
+        while mut_i < raw.len() {
+            let tb = raw.byte(mut_i)
+            if tb == 44 || tb == 125 || tb == 32 || tb == 9 || tb == 10 || tb == 13 {
+                break
+            }
+            mut_i += 1
+        }
+        let token = raw[start..mut_i].clone()
+        if token == "true" {
+            result.push(key, jbool(true))
+        } else if token == "false" {
+            result.push(key, jbool(false))
+        } else if token == "null" {
+            result.push(key, bloodpi.core.json.Value.Null)
+        } else if is_number_token(token) {
+            result.push(key, bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: token }))
+        } else if raw.len() > mut_i && raw.byte(mut_i) != 44 && raw.byte(mut_i) != 125 {
+            break
+        }
+    }
+    bloodpi.core.json.Value.Object(result)
+}
+
+priv fn is_number_token(token: str) -> bool {
+    if token == "" || token == "-" {
+        return false
+    }
+    let dot = false
+    let exp = false
+    let digit_count: u64 = 0
+    for i in 0..token.len() {
+        let b = token.byte(i)
+        if b >= 48 && b <= 57 {
+            digit_count += 1
+            continue
+        }
+        if b == 45 && i == 0 {
+            continue
+        }
+        if b == 46 && !dot && !exp {
+            dot = true
+            continue
+        }
+        if (b == 101 || b == 69) && !exp && digit_count > 0 {
+            exp = true
+            continue
+        }
+        return false
+    }
+    digit_count > 0
+}
+
+// ---------------------------------------------------------------------------
+// Chat Completions request conversion
+
+pub fn is_reasoning_field(field: str) -> bool {
+    field == "reasoning_content" || field == "reasoning" || field == "reasoning_text"
+}
+
+priv fn sanitize_id_chars(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45
+        if ok {
+            std.bytes.Bytes.push_byte(mut out, b)
+        } else {
+            std.bytes.Bytes.push_byte(mut out, 95)
+        }
+    }
+    out.into_str_lossy()
+}
+
+pub fn normalize_chat_tool_id(provider: str, id: str) -> str {
+    let pipe: Option<u64> = Option<u64>.None
+    for i in 0..id.len() {
+        if id.byte(i) == 124 {
+            pipe = Option<u64>.Some(i)
+            break
+        }
+    }
+    match pipe {
+        .Some(at) => {
+            let call_id = sanitize_id_chars(id[0..at].clone())
+            let item_id = sanitize_id_chars(id[at + 1..id.len()].clone())
+            let combined = if item_id.len() > 0 { "${call_id}_${item_id}" } else { call_id.clone() }
+            if combined.len() <= 40 {
+                return combined
+            }
+            let prefix = combined[0..39].clone()
+            "${prefix}_"
+        },
+        .None => {
+            if provider == "openai" && id.len() > 40 {
+                return id[0..40].clone()
+            }
+            id.clone()
+        },
+    }
+}
+
+priv fn image_url_value(image: ImageBlock) -> bloodpi.core.json.Value {
+    let inner = bloodpi.core.json.Object.new()
+    inner.push("url", jstr("data:${image.mime_type};base64,${image.data}"))
+    let outer = bloodpi.core.json.Object.new()
+    outer.push("type", jstr("image_url"))
+    outer.push("image_url", jobj(inner))
+    jobj(outer)
+}
+
+priv fn user_content_value(content: UserContent) -> Option<bloodpi.core.json.Value> {
+    match content {
+        .Plain(text) => .Some(jstr(text)),
+        .Parts(parts) => {
+            let items: Vec<bloodpi.core.json.Value> = []
+            for part in parts {
+                match part {
+                    .Text(text) => {
+                        if text.len() > 0 {
+                            let o = bloodpi.core.json.Object.new()
+                            o.push("type", jstr("text"))
+                            o.push("text", jstr(text))
+                            items.push(jobj(o))
+                        }
+                    },
+                    .Image(image) => items.push(image_url_value(image)),
+                }
+            }
+            if items.len() == 0 {
+                return Option<bloodpi.core.json.Value>.None
+            }
+            .Some(jarr(items))
+        },
+    }
+}
+
+priv fn chat_tool_call_value(provider: str, block: ToolCallBlock) -> bloodpi.core.json.Value {
+    let fn_obj = bloodpi.core.json.Object.new()
+    fn_obj.push("name", jstr(block.name))
+    fn_obj.push("arguments", jstr(bloodpi.core.json.stringify(block.arguments)))
+    let obj = bloodpi.core.json.Object.new()
+    obj.push("id", jstr(normalize_chat_tool_id(provider, block.id)))
+    obj.push("type", jstr("function"))
+    obj.push("function", jobj(fn_obj))
+    jobj(obj)
+}
+
+priv fn assistant_history_value(provider: str, message: AssistantMessage) -> Option<bloodpi.core.json.Value> {
+    let texts = std.bytes.Bytes.new()
+    let thinking_texts: Vec<str> = []
+    let mut_field: Option<str> = Option<str>.None
+    let tool_calls: Vec<bloodpi.core.json.Value> = []
+    for block in message.content {
+        match block {
+            .Text(text) => {
+                if text.text.trim().len() > 0 {
+                    for i in 0..text.text.len() {
+                        std.bytes.Bytes.push_byte(mut texts, text.text.byte(i))
+                    }
+                }
+            },
+            .Thinking(thinking) => {
+                if mut_field.is_none() {
+                    match thinking.thinking_signature {
+                        .Some(sig) => {
+                            if is_reasoning_field(sig) {
+                                mut_field = Option<str>.Some(sig.clone())
+                            }
+                        },
+                        .None => (),
+                    }
+                }
+                if thinking.thinking.trim().len() > 0 {
+                    thinking_texts.push(thinking.thinking.clone())
+                }
+            },
+            .ToolCall(call) => tool_calls.push(chat_tool_call_value(provider, call)),
+        }
+    }
+    let assistant_text = texts.into_str_lossy()
+    let has_content = assistant_text.len() > 0
+    if !has_content && tool_calls.len() == 0 {
+        return Option<bloodpi.core.json.Value>.None
+    }
+    let obj = bloodpi.core.json.Object.new()
+    obj.push("role", jstr("assistant"))
+    if has_content {
+        obj.push("content", jstr(assistant_text))
+    } else {
+        obj.push("content", bloodpi.core.json.Value.Null)
+    }
+    let nonempty_thinking = thinking_texts.len() > 0
+    if nonempty_thinking {
+        match mut_field {
+            .Some(field) => {
+                let joined = std.text.join(thinking_texts, "\n")
+                obj.push(field, jstr(joined))
+            },
+            .None => (),
+        }
+    }
+    if tool_calls.len() > 0 {
+        obj.push("tool_calls", jarr(tool_calls))
+    }
+    .Some(jobj(obj))
+}
+
+pub fn convert_chat_messages(model: Model, context: Context) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    if context.system_prompt.len() > 0 {
+        let role = if model.reasoning && model.supports_developer_role { "developer" } else { "system" }
+        let sys = bloodpi.core.json.Object.new()
+        sys.push("role", jstr(role))
+        sys.push("content", jstr(context.system_prompt))
+        out.push(jobj(sys))
+    }
+    let messages = context.messages
+    let total = messages.len()
+    let idx: u64 = 0
+    loop {
+        if idx >= total {
+            break
+        }
+        match messages[idx] {
+            ConversationMessage.User(user) => {
+                match user_content_value(user.content) {
+                    .Some(content) => {
+                        let obj = bloodpi.core.json.Object.new()
+                        obj.push("role", jstr("user"))
+                        obj.push("content", content)
+                        out.push(jobj(obj))
+                    },
+                    .None => (),
+                }
+                idx += 1
+            },
+            ConversationMessage.Assistant(assistant) => {
+                match assistant_history_value(model.provider, assistant) {
+                    .Some(value) => out.push(value),
+                    .None => (),
+                }
+                idx += 1
+            },
+            ConversationMessage.ToolResult(_) => {
+                let text_parts: Vec<str> = []
+                let image_blocks: Vec<ImageBlock> = []
+                let tool_results: Vec<ToolResultMessage> = []
+                let mut_j = idx
+                loop {
+                    if mut_j >= total {
+                        break
+                    }
+                    match messages[mut_j] {
+                        ConversationMessage.ToolResult(result) => {
+                            let owned_result = result.clone()
+                            for part in owned_result.content.clone() {
+                                match part {
+                                    .Text(text) => text_parts.push(text.clone()),
+                                    .Image(image) => image_blocks.push(image.clone()),
+                                }
+                            }
+                            tool_results.push(owned_result)
+                            mut_j += 1
+                        },
+                        _ => break,
+                    }
+                }
+                let joined = std.text.join(text_parts, "\n")
+                let has_text = joined.trim().len() > 0
+                let has_images = image_blocks.len() > 0
+                let result_text = if has_text {
+                    joined
+                } else if has_images {
+                    "(see attached image)"
+                } else {
+                    "(no tool output)"
+                }
+                for result in tool_results {
+                    let obj = bloodpi.core.json.Object.new()
+                    obj.push("role", jstr("tool"))
+                    obj.push("content", jstr(result_text))
+                    obj.push("tool_call_id", jstr(result.tool_call_id))
+                    out.push(jobj(obj))
+                }
+                let image_capable = model.input.contains("image")
+                if has_images && image_capable {
+                    let content_items: Vec<bloodpi.core.json.Value> = []
+                    let label = bloodpi.core.json.Object.new()
+                    label.push("type", jstr("text"))
+                    label.push("text", jstr("Attached image(s) from tool result:"))
+                    content_items.push(jobj(label))
+                    for image in image_blocks {
+                        content_items.push(image_url_value(image))
+                    }
+                    let obj = bloodpi.core.json.Object.new()
+                    obj.push("role", jstr("user"))
+                    obj.push("content", jarr(content_items))
+                    out.push(jobj(obj))
+                }
+                idx = mut_j
+            },
+        }
+    }
+    out
+}
+
+pub fn convert_chat_tools(model: Model, tools: Vec<ContextTool>) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    for tool in tools {
+        let fn_obj = bloodpi.core.json.Object.new()
+        fn_obj.push("name", jstr(tool.name))
+        fn_obj.push("description", jstr(tool.description))
+        fn_obj.push("parameters", tool.parameters)
+        if model.supports_strict_mode {
+            fn_obj.push("strict", jbool(false))
+        }
+        let obj = bloodpi.core.json.Object.new()
+        obj.push("type", jstr("function"))
+        obj.push("function", jobj(fn_obj))
+        out.push(jobj(obj))
+    }
+    out
+}
+
+pub fn build_chat_request(model: Model, context: Context, options: Options) -> bloodpi.core.json.Value {
+    let params = bloodpi.core.json.Object.new()
+    params.push("model", jstr(model.id))
+    params.push("messages", jarr(convert_chat_messages(model, context)))
+    params.push("stream", jbool(true))
+    let retention = resolve_cache_retention(options)
+    match options.session_id {
+        .Some(session) => {
+            if chat_prompt_cache_supported(model, retention) {
+                params.push("prompt_cache_key", jstr(clamp_prompt_cache_key(session)))
+            }
+        },
+        .None => (),
+    }
+    if retention == "long" && model.supports_long_cache_retention {
+        params.push("prompt_cache_retention", jstr("24h"))
+    }
+    if model.supports_usage_in_streaming {
+        let stream_options = bloodpi.core.json.Object.new()
+        stream_options.push("include_usage", jbool(true))
+        params.push("stream_options", jobj(stream_options))
+    }
+    if model.supports_store {
+        params.push("store", jbool(false))
+    }
+    match options.max_tokens {
+        .Some(tokens) => {
+            if tokens > 0 {
+                params.push("max_completion_tokens", jnum_u64(tokens))
+            }
+        },
+        .None => (),
+    }
+    match options.temperature {
+        .Some(text) => params.push("temperature", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: text.clone() })),
+        .None => (),
+    }
+    let tools = convert_chat_tools(model, context.tools)
+    if tools.len() > 0 {
+        params.push("tools", jarr(tools))
+    }
+    match options.tool_choice {
+        .Some(choice) => {
+            if choice.len() > 0 {
+                params.push("tool_choice", jstr(choice))
+            }
+        },
+        .None => (),
+    }
+    if model.reasoning {
+        match options.reasoning_effort {
+            .Some(effort) => {
+                if effort.len() > 0 {
+                    params.push("reasoning_effort", jstr(effort))
+                }
+            },
+            .None => match model.thinking_off {
+                .Some(off_value) => params.push("reasoning_effort", jstr(off_value)),
+                .None => (),
+            },
+        }
+    }
+    jobj(params)
+}
+
+// ---------------------------------------------------------------------------
+// Usage parsing
+
+priv fn nested_u64(value: bloodpi.core.json.Value, outer: str, inner: str) -> Option<u64> {
+    match get_value(value, outer) {
+        .Some(child) => get_u64(child, inner),
+        .None => Option<u64>.None,
+    }
+}
+
+pub fn parse_chat_usage(raw: bloodpi.core.json.Value, model: Model) -> Usage {
+    let prompt_tokens = get_u64(raw, "prompt_tokens") ?? 0
+    let details_cached = nested_u64(raw, "prompt_tokens_details", "cached_tokens")
+    let cache_read = match details_cached {
+        .Some(value) => value,
+        .None => match get_u64(raw, "prompt_cache_hit_tokens") {
+            .Some(value) => value,
+            .None => get_u64(raw, "cached_tokens") ?? 0,
+        },
+    }
+    let cache_write = nested_u64(raw, "prompt_tokens_details", "cache_write_tokens") ?? 0
+    let mut_input = if prompt_tokens >= cache_read + cache_write { prompt_tokens - cache_read - cache_write } else { 0 }
+    let output = get_u64(raw, "completion_tokens") ?? 0
+    let detailed_reasoning = nested_u64(raw, "completion_tokens_details", "reasoning_tokens")
+    let reasoning = match detailed_reasoning {
+        .Some(value) => value,
+        .None => get_u64(raw, "reasoning_tokens") ?? 0,
+    }
+    let usage = Usage {
+        input: mut_input,
+        output: output,
+        cache_read: cache_read,
+        cache_write: cache_write,
+        total_tokens: mut_input + output + cache_read + cache_write,
+        reasoning: Option<u64>.Some(reasoning),
+        cost: Cost { input: "0", output: "0", cache_read: "0", cache_write: "0", total: "0", has_total_from_provider: false },
+    }
+    calculate_cost(model, usage)
+}
+
+// ---------------------------------------------------------------------------
+// Header construction and transport helpers
+
+fn set_header(mut headers: Vec<HeaderPair>, name: str, value: str) {
+    for i in 0..headers.len() {
+        if std.text.eq_ignore_ascii_case(headers[i].name, name) {
+            headers[i].value = value.clone()
+            return
+        }
+    }
+    headers.push(HeaderPair { name: name.clone(), value: value.clone() })
+}
+
+pub fn has_custom_auth_header(options: Options) -> bool {
+    for header in options.headers {
+        if std.text.eq_ignore_ascii_case(header.name, "authorization") || std.text.eq_ignore_ascii_case(header.name, "cf-aig-authorization") {
+            if header.value.trim().len() > 0 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn build_chat_headers(options: Options) -> Vec<HeaderPair> {
+    let headers: Vec<HeaderPair> = []
+    if options.api_key.len() > 0 {
+        set_header(mut headers, "Authorization", "Bearer ${options.api_key}")
+    }
+    set_header(mut headers, "Content-Type", "application/json")
+    set_header(mut headers, "Accept", "application/json")
+    for header in options.headers {
+        set_header(mut headers, header.name, header.value)
+    }
+    headers
+}
+
+pub fn resolve_api_key_error(model: Model, options: Options) -> Option<str> {
+    if options.api_key.len() > 0 {
+        return Option<str>.None
+    }
+    if has_custom_auth_header(options) {
+        return Option<str>.None
+    }
+    .Some("No API key for provider: ${model.provider}")
+}
+
+priv struct ConnectTarget {
+    connect_host: str,
+    connect_port: u16,
+    server_name: str,
+    ca_file: str,
+    timeout_ms: u64,
+    host_header: str,
+    base_path: str,
+}
+
+pub fn resolve_connect_target(model: Model, options: Options) -> ConnectTarget {
+    let parts = parse_base_url(model.base_url)
+    let transport = options.transport.clone()
+    match transport {
+        .Some(override_options) => {
+            let connect_host = override_options.connect_host.clone()
+            let connect_port = override_options.connect_port
+            let server_name = if override_options.server_name.len() > 0 { override_options.server_name.clone() } else { parts.host.clone() }
+            let ca_file = override_options.ca_file.clone()
+            let timeout_ms = if override_options.timeout_ms > 0 { override_options.timeout_ms } else { options.timeout_ms }
+            let host_header = if parts.port == 443 { parts.host.clone() } else { "${parts.host}:${parts.port}" }
+            ConnectTarget {
+                connect_host: connect_host,
+                connect_port: connect_port,
+                server_name: server_name,
+                ca_file: ca_file,
+                timeout_ms: timeout_ms,
+                host_header: host_header,
+                base_path: parts.base_path.clone(),
+            }
+        },
+        .None => {
+            let timeout_ms = if options.timeout_ms > 0 { options.timeout_ms } else { DEFAULT_TIMEOUT_MS }
+            let host_header = if parts.port == 443 { parts.host.clone() } else { "${parts.host}:${parts.port}" }
+            ConnectTarget {
+                connect_host: parts.host.clone(),
+                connect_port: parts.port,
+                server_name: parts.host.clone(),
+                ca_file: "/etc/ssl/certs/ca-certificates.crt",
+                timeout_ms: timeout_ms,
+                host_header: host_header,
+                base_path: parts.base_path.clone(),
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Chat Completions streaming
+
+priv struct ToolSlot {
+    stream_index: Option<u64>,
+    content_index: u64,
+    raw: str,
+}
+
+priv struct ChatState {
+    message: AssistantMessage,
+    events: Vec<Event>,
+    text_index: Option<u64>,
+    thinking_index: Option<u64>,
+    slots: Vec<ToolSlot>,
+    has_finish: bool,
+}
+
+priv fn empty_event(kind: EventKind) -> Event {
+    Event {
+        kind: kind,
+        content_index: Option<u64>.None,
+        delta: Option<str>.None,
+        content: Option<str>.None,
+        tool_call: Option<ToolCallBlock>.None,
+        reason: Option<StopReason>.None,
+        partial: Option<AssistantMessage>.None,
+        message: Option<AssistantMessage>.None,
+        error: Option<AssistantMessage>.None,
+    }
+}
+
+priv fn chat_state_new(model: Model) -> ChatState {
+    ChatState {
+        message: new_assistant_message(model),
+        events: [],
+        text_index: Option<u64>.None,
+        thinking_index: Option<u64>.None,
+        slots: [],
+        has_finish: false,
+    }
+}
+
+priv fn snapshot_chat_events(mut state: ChatState, from: u64) {
+    for i in from..state.events.len() {
+        state.events[i].partial = Option<AssistantMessage>.Some(state.message.clone())
+    }
+}
+
+priv fn chat_ensure_text(mut state: ChatState) -> u64 {
+    match state.text_index {
+        .Some(index) => return index,
+        .None => {
+            let index = state.message.content.len()
+            state.message.content.push(ContentBlock.Text(TextBlock { text: "", text_signature: Option<str>.None }))
+            state.text_index = Option<u64>.Some(index)
+            let event = empty_event(.TextStart)
+            event.content_index = Option<u64>.Some(index)
+            state.events.push(event)
+            index
+        },
+    }
+}
+
+priv fn chat_ensure_thinking(mut state: ChatState, signature: str) -> u64 {
+    match state.thinking_index {
+        .Some(index) => return index,
+        .None => {
+            let index = state.message.content.len()
+            state.message.content.push(ContentBlock.Thinking(ThinkingBlock {
+                thinking: "",
+                thinking_signature: Option<str>.Some(signature.clone()),
+            }))
+            state.thinking_index = Option<u64>.Some(index)
+            let event = empty_event(.ThinkingStart)
+            event.content_index = Option<u64>.Some(index)
+            state.events.push(event)
+            index
+        },
+    }
+}
+
+priv fn chat_append_text(mut state: ChatState, delta: str) {
+    let index = chat_ensure_text(mut state)
+    match state.message.content[index].clone() {
+        ContentBlock.Text(block) => {
+            let updated = TextBlock { text: "${block.text}${delta}", text_signature: block.text_signature.clone() }
+            state.message.content[index] = ContentBlock.Text(updated)
+        },
+        _ => (),
+    }
+    let event = empty_event(.TextDelta)
+    event.content_index = Option<u64>.Some(index)
+    event.delta = Option<str>.Some(delta.clone())
+    state.events.push(event)
+}
+
+priv fn chat_append_thinking(mut state: ChatState, signature: str, delta: str) {
+    let index = chat_ensure_thinking(mut state, signature)
+    match state.message.content[index].clone() {
+        ContentBlock.Thinking(block) => {
+            let updated = ThinkingBlock { thinking: "${block.thinking}${delta}", thinking_signature: block.thinking_signature.clone() }
+            state.message.content[index] = ContentBlock.Thinking(updated)
+        },
+        _ => (),
+    }
+    let event = empty_event(.ThinkingDelta)
+    event.content_index = Option<u64>.Some(index)
+    event.delta = Option<str>.Some(delta.clone())
+    state.events.push(event)
+}
+
+priv fn chat_find_slot(state: ChatState, stream_index: Option<u64>, id: str) -> Option<u64> {
+    match stream_index {
+        .Some(number) => {
+            for i in 0..state.slots.len() {
+                match state.slots[i].stream_index {
+                    .Some(existing) => {
+                        if existing == number {
+                            return .Some(i)
+                        }
+                    },
+                    .None => (),
+                }
+            }
+        },
+        .None => (),
+    }
+    if id.len() > 0 {
+        for i in 0..state.slots.len() {
+            let content_index = state.slots[i].content_index
+            match state.message.content[content_index].clone() {
+                ContentBlock.ToolCall(block) => {
+                    if block.id == id {
+                        return .Some(i)
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+    Option<u64>.None
+}
+
+priv fn chat_ensure_tool(mut state: ChatState, stream_index: Option<u64>, id: str, name: str) -> u64 {
+    let found = chat_find_slot(state, stream_index, id)
+    match found {
+        .Some(slot_index) => {
+            let content_index = state.slots[slot_index].content_index
+            if state.slots[slot_index].stream_index.is_none() {
+                state.slots[slot_index].stream_index = stream_index
+            }
+            match state.message.content[content_index].clone() {
+                ContentBlock.ToolCall(block) => {
+                    let new_id = if block.id.len() == 0 && id.len() > 0 { id.clone() } else { block.id.clone() }
+                    let new_name = if block.name.len() == 0 && name.len() > 0 { name.clone() } else { block.name.clone() }
+                    let updated = ToolCallBlock {
+                        id: new_id,
+                        name: new_name,
+                        arguments: block.arguments,
+                        arguments_error: block.arguments_error,
+                        item_namespace: block.item_namespace,
+                    }
+                    state.message.content[content_index] = ContentBlock.ToolCall(updated)
+                },
+                _ => (),
+            }
+            content_index
+        },
+        .None => {
+            let content_index = state.message.content.len()
+            let block = ToolCallBlock {
+                id: id.clone(),
+                name: name.clone(),
+                arguments: empty_object_value(),
+                arguments_error: Option<str>.None,
+                item_namespace: Option<str>.None,
+            }
+            state.message.content.push(ContentBlock.ToolCall(block))
+            state.slots.push(ToolSlot {
+                stream_index: stream_index,
+                content_index: content_index,
+                raw: "",
+            })
+            let event = empty_event(.ToolCallStart)
+            event.content_index = Option<u64>.Some(content_index)
+            state.events.push(event)
+            content_index
+        },
+    }
+}
+
+priv fn chat_slot_for_content(state: ChatState, content_index: u64) -> Option<u64> {
+    for i in 0..state.slots.len() {
+        if state.slots[i].content_index == content_index {
+            return .Some(i)
+        }
+    }
+    Option<u64>.None
+}
+
+priv fn chat_append_tool_delta(mut state: ChatState, stream_index: Option<u64>, id: str, name: str, arguments_delta: str) {
+    let content_index = chat_ensure_tool(mut state, stream_index, id, name)
+    if arguments_delta.len() > 0 {
+        match chat_slot_for_content(state, content_index) {
+            .Some(slot_index) => {
+                let raw = "${state.slots[slot_index].raw}${arguments_delta}"
+                state.slots[slot_index].raw = raw.clone()
+                let partial_args = partial_tool_arguments(raw)
+                match state.message.content[content_index].clone() {
+                    ContentBlock.ToolCall(block) => {
+                        let updated = ToolCallBlock {
+                            id: block.id,
+                            name: block.name,
+                            arguments: partial_args,
+                            arguments_error: block.arguments_error,
+                            item_namespace: block.item_namespace,
+                        }
+                        state.message.content[content_index] = ContentBlock.ToolCall(updated)
+                    },
+                    _ => (),
+                }
+            },
+            .None => (),
+        }
+    }
+    let event = empty_event(.ToolCallDelta)
+    event.content_index = Option<u64>.Some(content_index)
+    event.delta = Option<str>.Some(arguments_delta.clone())
+    state.events.push(event)
+}
+
+pub fn map_chat_stop_reason(reason: str) -> (StopReason, Option<str>) {
+    if reason == "stop" || reason == "end" {
+        return (.Stop, Option<str>.None)
+    }
+    if reason == "length" {
+        return (.Length, Option<str>.None)
+    }
+    if reason == "function_call" || reason == "tool_calls" {
+        return (.ToolUse, Option<str>.None)
+    }
+    if reason == "content_filter" {
+        return (.Error, Option<str>.Some("Provider finish_reason: content_filter"))
+    }
+    if reason == "network_error" {
+        return (.Error, Option<str>.Some("Provider finish_reason: network_error"))
+    }
+    (.Error, Option<str>.Some("Provider finish_reason: ${reason}"))
+}
+
+priv fn chat_apply_usage(mut state: ChatState, model: Model, raw_usage: bloodpi.core.json.Value) {
+    if raw_usage.as_null() {
+        return
+    }
+    state.message.usage = parse_chat_usage(raw_usage, model)
+}
+
+priv fn chat_process_delta(mut state: ChatState, model: Model, delta: bloodpi.core.json.Value) {
+    let fields = ["reasoning_content", "reasoning", "reasoning_text"]
+    let found_field = ""
+    let found_text = ""
+    let found = for field in fields {
+        match get_str(delta, field) {
+            .Some(text) => {
+                if text.len() > 0 {
+                    found_field = field.clone()
+                    found_text = text
+                    break true
+                }
+            },
+            .None => (),
+        }
+    } else { false }
+    if found {
+        let signature = if model.provider == "opencode-go" && found_field == "reasoning" { "reasoning_content" } else { found_field.clone() }
+        chat_append_thinking(mut state, signature, found_text)
+    }
+    match get_str(delta, "content") {
+        .Some(text) => {
+            if text.len() > 0 {
+                chat_append_text(mut state, text)
+            }
+        },
+        .None => (),
+    }
+    match get_value(delta, "tool_calls") {
+        .Some(value) => match value.as_array() {
+            .Some(calls) => {
+                for call in calls {
+                    let stream_index = get_u64(call, "index")
+                    let id = get_str(call, "id") ?? ""
+                    let mut_name = ""
+                    let mut_args = ""
+                    match get_value(call, "function") {
+                        .Some(function_value) => {
+                            mut_name = get_str(function_value, "name") ?? ""
+                            mut_args = get_str(function_value, "arguments") ?? ""
+                        },
+                        .None => (),
+                    }
+                    match get_value(call, "custom") {
+                        .Some(custom_value) => {
+                            if mut_name.len() == 0 {
+                                mut_name = get_str(custom_value, "name") ?? ""
+                            }
+                        },
+                        .None => (),
+                    }
+                    chat_append_tool_delta(mut state, stream_index, id, mut_name, mut_args)
+                }
+            },
+            .None => (),
+        },
+        .None => (),
+    }
+}
+
+priv fn chat_process_frame(mut state: ChatState, model: Model, data: str) -> Option<str> {
+    let trimmed = data.trim()
+    if trimmed.len() == 0 || trimmed == "[DONE]" {
+        return Option<str>.None
+    }
+    let parsed_opt = try {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(data)?)
+    } catch {
+        bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+    }
+    let parsed = match parsed_opt {
+        .Some(value) => value,
+        .None => return Option<str>.Some("Error reading response: malformed server-sent event JSON."),
+    }
+    match get_str(parsed, "id") {
+        .Some(id_text) => {
+            if id_text.len() > 0 && state.message.response_id.is_none() {
+                state.message.response_id = Option<str>.Some(id_text)
+            }
+        },
+        .None => (),
+    }
+    match get_str(parsed, "model") {
+        .Some(model_text) => {
+            if model_text.len() > 0 && model_text != state.message.model && state.message.response_model.is_none() {
+                state.message.response_model = Option<str>.Some(model_text)
+            }
+        },
+        .None => (),
+    }
+    let chunk_usage: Option<bloodpi.core.json.Value> = Option<bloodpi.core.json.Value>.None
+    match get_value(parsed, "usage") {
+        .Some(usage_value) => {
+            if !usage_value.as_null() {
+                chunk_usage = Option<bloodpi.core.json.Value>.Some(usage_value.clone())
+                chat_apply_usage(mut state, model, usage_value)
+            }
+        },
+        .None => (),
+    }
+    let choices = match get_value(parsed, "choices") {
+        .Some(value) => value.as_array() ?? [],
+        .None => [],
+    }
+    if choices.len() == 0 {
+        return Option<str>.None
+    }
+    let choice = choices[0].clone()
+    if chunk_usage.is_none() {
+        match get_value(choice, "usage") {
+            .Some(choice_usage) => {
+                if !choice_usage.as_null() {
+                    chat_apply_usage(mut state, model, choice_usage)
+                }
+            },
+            .None => (),
+        }
+    }
+    match get_str(choice, "finish_reason") {
+        .Some(reason) => {
+            if reason.len() > 0 {
+                state.message.raw_stop_reason = Option<str>.Some(reason.clone())
+                let mapped = map_chat_stop_reason(reason)
+                state.message.stop_reason = mapped.0
+                match mapped.1 {
+                    .Some(error_text) => state.message.error_message = Option<str>.Some(error_text),
+                    .None => (),
+                }
+                state.has_finish = true
+            }
+        },
+        .None => (),
+    }
+    match get_value(choice, "delta") {
+        .Some(delta) => {
+            if !delta.as_null() {
+                chat_process_delta(mut state, model, delta)
+            }
+        },
+        .None => (),
+    }
+    Option<str>.None
+}
+
+priv fn chat_append_error_event(mut state: ChatState) {
+    let event = empty_event(.Error)
+    event.reason = Option<StopReason>.Some(.Error)
+    event.error = Option<AssistantMessage>.Some(state.message.clone())
+    state.events.push(event)
+}
+
+priv fn chat_result(state: ChatState) -> StreamResult {
+    StreamResult { events: state.events.clone(), message: state.message.clone() }
+}
+
+priv fn chat_error_result(mut state: ChatState, error_text: str) -> StreamResult {
+    state.message.stop_reason = .Error
+    state.message.error_message = Option<str>.Some(error_text.clone())
+    chat_append_error_event(mut state)
+    chat_result(state)
+}
+
+priv fn chat_fail_during_stream(mut state: ChatState, error_text: str) -> StreamResult {
+    state.message.stop_reason = .Error
+    state.message.error_message = Option<str>.Some(error_text.clone())
+    chat_append_error_event(mut state)
+    chat_result(state)
+}
+
+priv fn chat_finalize_blocks(mut state: ChatState) {
+    let count = state.message.content.len()
+    for index in 0..count {
+        match state.message.content[index].clone() {
+            ContentBlock.Text(block) => {
+                let event = empty_event(.TextEnd)
+                event.content_index = Option<u64>.Some(index)
+                event.content = Option<str>.Some(block.text.clone())
+                state.events.push(event)
+            },
+            ContentBlock.Thinking(block) => {
+                let event = empty_event(.ThinkingEnd)
+                event.content_index = Option<u64>.Some(index)
+                event.content = Option<str>.Some(block.thinking.clone())
+                state.events.push(event)
+            },
+            ContentBlock.ToolCall(block) => {
+                let raw = match chat_slot_for_content(state, index) {
+                    .Some(slot_index) => state.slots[slot_index].raw.clone(),
+                    .None => "",
+                }
+                let parsed = parse_tool_arguments(raw)
+                let updated = ToolCallBlock {
+                    id: block.id.clone(),
+                    name: block.name.clone(),
+                    arguments: parsed.arguments,
+                    arguments_error: parsed.error,
+                    item_namespace: block.item_namespace,
+                }
+                state.message.content[index] = ContentBlock.ToolCall(updated.clone())
+                let event = empty_event(.ToolCallEnd)
+                event.content_index = Option<u64>.Some(index)
+                event.tool_call = Option<ToolCallBlock>.Some(updated)
+                state.events.push(event)
+            },
+        }
+    }
+}
+
+pub fn chat_stream(model: Model, context: Context, options: Options) -> StreamResult needs { std.sys.Process } {
+    let state = chat_state_new(model)
+    match resolve_api_key_error(model, options) {
+        .Some(message) => return chat_error_result(mut state, message),
+        .None => (),
+    }
+    let body = build_chat_request(model, context, options)
+    let body_text = bloodpi.core.json.stringify(body)
+    let headers = build_chat_headers(options)
+    let target = resolve_connect_target(model, options)
+
+    let tls_options = bloodpi.core.tls.Options.new(target.connect_host, target.connect_port, target.ca_file)
+    tls_options.server_name = target.server_name.clone()
+    tls_options.timeout_ms = target.timeout_ms
+    let conn = try {
+        bloodpi.core.tls.connect(tls_options)?
+    } catch {
+        bloodpi.core.tls.Error { kind, operation, detail } => {
+            return chat_error_result(mut state, "Error connecting to provider: ${operation}: ${detail}")
+        },
+    }
+    let request = bloodpi.core.http.Request.new("POST", "${target.base_path}/chat/completions", target.host_header)
+    for header in headers {
+        bloodpi.core.http.Request.header(mut request, header.name, header.value)
+    }
+    request.body = body_text
+    let exchange = try {
+        bloodpi.core.http.send_request(mut conn, request, target.timeout_ms)?
+    } catch {
+        bloodpi.core.http.Error { kind, operation, detail } => {
+            bloodpi.core.tls.close(move conn)
+            return chat_error_result(mut state, "Error reading response: ${operation}: ${detail}")
+        },
+    }
+    let status = exchange.head.status
+    let buf = std.bytes.Bytes.new()
+    let body_state = exchange.state
+    if status < 200 || status >= 300 {
+        let fatal = Option<str>.None
+        loop {
+            let step = bloodpi.core.http.next_body(mut conn, mut body_state, target.timeout_ms, mut buf) catch {
+                bloodpi.core.http.Error { kind, operation, detail } => {
+                    fatal = Option<str>.Some("Error reading response: ${operation}: ${detail}")
+                    break
+                },
+            }
+            match step {
+                .End => break,
+                .Data(_) => (),
+            }
+        }
+        bloodpi.core.tls.close(move conn)
+        match fatal {
+            .Some(message) => return chat_error_result(mut state, message),
+            .None => (),
+        }
+        let body_text_response = buf.into_str_lossy()
+        let extracted = extract_error_body(body_text_response)
+        let error_text = if extracted.len() == 0 {
+            "${status}: status code (no body)"
+        } else {
+            "${status}: ${extracted}"
+        }
+        return chat_error_result(mut state, error_text)
+    }
+    let start_message = state.message.clone()
+    let start_event = empty_event(.Start)
+    start_event.partial = Option<AssistantMessage>.Some(start_message)
+    state.events.push(start_event)
+    let parser = bloodpi.core.sse.Parser.new()
+    let sse_events: Vec<bloodpi.core.sse.Event> = []
+    let chunk = std.bytes.Bytes.new()
+    let processed: u64 = 0
+    let fatal = Option<str>.None
+    loop {
+        let step = bloodpi.core.http.next_body(mut conn, mut body_state, target.timeout_ms, mut chunk) catch {
+            bloodpi.core.http.Error { kind, operation, detail } => {
+                fatal = Option<str>.Some("Error reading response: ${operation}: ${detail}")
+                break
+            },
+        }
+        match step {
+            .End => break,
+            .Data(_) => {
+                let bytes = std.bytes.Bytes.view_range(chunk, 0, chunk.len())
+                let fed = try {
+                    Option<u64>.Some(bloodpi.core.sse.feed_bytes(mut parser, bytes, mut sse_events)?)
+                } catch {
+                    bloodpi.core.sse.Error { kind, detail } => {
+                        fatal = Option<str>.Some("Error reading response: ${detail}")
+                        Option<u64>.None
+                    },
+                }
+                std.bytes.Bytes.clear(mut chunk)
+                match fed {
+                    .None => break,
+                    .Some(_) => (),
+                }
+                while processed < sse_events.len() {
+                    let data = sse_events[processed].data.clone()
+                    processed += 1
+                    let mark = state.events.len()
+                    let frame_error = chat_process_frame(mut state, model, data)
+                    match frame_error {
+                        .Some(message) => {
+                            fatal = Option<str>.Some(message)
+                            break
+                        },
+                        .None => snapshot_chat_events(mut state, mark),
+                    }
+                }
+                if fatal.is_some() {
+                    break
+                }
+            },
+        }
+    }
+    if fatal.is_none() {
+        let finished = try {
+            let _ignored = bloodpi.core.sse.finish(mut parser)?
+            Option<bool>.Some(true)
+        } catch {
+            bloodpi.core.sse.Error { kind, detail } => {
+                fatal = Option<str>.Some("Error reading response: ${detail}")
+                Option<bool>.None
+            },
+        }
+        match finished {
+            .None => (),
+            .Some(_) => (),
+        }
+    }
+    bloodpi.core.tls.close(move conn)
+    match fatal {
+        .Some(message) => return chat_fail_during_stream(mut state, message),
+        .None => (),
+    }
+    let finish_mark = state.events.len()
+    chat_finalize_blocks(mut state)
+    snapshot_chat_events(mut state, finish_mark)
+    if state.message.stop_reason == .Error {
+        let error_text = match state.message.error_message {
+            .Some(existing) => existing.clone(),
+            .None => "Provider returned an error stop reason",
+        }
+        state.message.stop_reason = .Error
+        state.message.error_message = Option<str>.Some(error_text)
+        snapshot_chat_events(mut state, finish_mark)
+        chat_append_error_event(mut state)
+        return chat_result(state)
+    }
+    if (!state.has_finish && model.supports_finish_reason) || state.message.stop_reason == .Pending {
+        state.message.stop_reason = .Error
+        state.message.error_message = Option<str>.Some("Stream ended without finish_reason")
+        snapshot_chat_events(mut state, finish_mark)
+        chat_append_error_event(mut state)
+        return chat_result(state)
+    }
+    let done_event = empty_event(.Done)
+    done_event.reason = Option<StopReason>.Some(state.message.stop_reason)
+    done_event.message = Option<AssistantMessage>.Some(state.message.clone())
+    state.events.push(done_event)
+    chat_result(state)
+}

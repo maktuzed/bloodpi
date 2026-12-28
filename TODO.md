@@ -38,7 +38,7 @@ Triage: epic — 40 leaf tasks in five stages, cross-system compatibility contra
   Bad paths: Partial write on crash or ENOSPC; Malformed or legacy session is dropped silently (`TZ.md FR-04, FR-18; NFR-05, NFR-01, NFR-10`).
 - [x] 10 Implement settings, models, credentials, skills, prompts, themes and context loading -- `tasks/10-config-resources.md` -- G09 -> G10 -- `scenarios/10-config-resources.feature`
   Bad paths: Invalid config or credential leaks secret; Broken resource path crashes or is skipped silently (`TZ.md FR-09, FR-12; NFR-02, NFR-06, NFR-01`).
-- [ ] 11 Implement OpenAI Chat Completions and Responses provider transports -- `tasks/11-providers-openai.md` -- G10 -> G11 -- `scenarios/11-providers-openai.feature`
+- [x] 11 Implement OpenAI Chat Completions and Responses provider transports -- `tasks/11-providers-openai.md` -- G10 -> G11 -- `scenarios/11-providers-openai.feature`
   Bad paths: Malformed SSE or API error maps wrong; Responses reasoning or usage is lost (`TZ.md FR-07, FR-19; NFR-01, NFR-02, NFR-06`).
 - [ ] 12 Implement Anthropic Messages and Gemini provider transports -- `tasks/12-providers-anthropic-gemini.md` -- G11 -> G12 -- `scenarios/12-providers-anthropic-gemini.feature`
   Bad paths: Anthropic stream/tool/image mismatch; Gemini function call or usage mismatch (`TZ.md FR-07, FR-19; NFR-01, NFR-02, NFR-06`).

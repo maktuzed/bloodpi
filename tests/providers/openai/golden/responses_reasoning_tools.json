@@ -1,0 +1,522 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "headers": {
+      "authorization": "Bearer fixture-openai-key",
+      "content-type": "application/json",
+      "accept": "application/json"
+    },
+    "body": {
+      "model": "o4-mini",
+      "input": [
+        {
+          "role": "developer",
+          "content": "You are a precise coding assistant."
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "Reply briefly."
+            }
+          ]
+        }
+      ],
+      "stream": true,
+      "store": false,
+      "tools": [
+        {
+          "type": "function",
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "type": "function",
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "reasoning": {
+        "effort": "high",
+        "summary": "auto"
+      },
+      "include": [
+        "reasoning.encrypted_content"
+      ]
+    }
+  },
+  "events": [
+    {
+      "type": "start",
+      "partial": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending"
+      }
+    },
+    {
+      "type": "thinking_start",
+      "contentIndex": 0,
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": ""
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "thinking_delta",
+      "contentIndex": 0,
+      "delta": "Searching ",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching "
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "thinking_delta",
+      "contentIndex": 0,
+      "delta": "docs.",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs."
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "thinking_delta",
+      "contentIndex": 0,
+      "delta": "\n\n",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs.\n\n"
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "thinking_end",
+      "contentIndex": 0,
+      "content": "Searching docs.",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs.",
+            "thinkingSignature": "{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"}"
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "toolcall_start",
+      "contentIndex": 1,
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs.",
+            "thinkingSignature": "{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"}"
+          },
+          {
+            "type": "toolCall",
+            "id": "call_fixture_01|fc_fixture_01",
+            "name": "search_docs",
+            "arguments": {}
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "toolcall_delta",
+      "contentIndex": 1,
+      "delta": "{\"query\":",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs.",
+            "thinkingSignature": "{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"}"
+          },
+          {
+            "type": "toolCall",
+            "id": "call_fixture_01|fc_fixture_01",
+            "name": "search_docs",
+            "arguments": {}
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "toolcall_delta",
+      "contentIndex": 1,
+      "delta": "\"blood",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs.",
+            "thinkingSignature": "{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"}"
+          },
+          {
+            "type": "toolCall",
+            "id": "call_fixture_01|fc_fixture_01",
+            "name": "search_docs",
+            "arguments": {
+              "query": "blood"
+            }
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "toolcall_delta",
+      "contentIndex": 1,
+      "delta": "\"}",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs.",
+            "thinkingSignature": "{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"}"
+          },
+          {
+            "type": "toolCall",
+            "id": "call_fixture_01|fc_fixture_01",
+            "name": "search_docs",
+            "arguments": {
+              "query": "blood"
+            }
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "toolcall_end",
+      "contentIndex": 1,
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_fixture_01|fc_fixture_01",
+        "name": "search_docs",
+        "arguments": {
+          "query": "blood"
+        }
+      },
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs.",
+            "thinkingSignature": "{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"}"
+          },
+          {
+            "type": "toolCall",
+            "id": "call_fixture_01|fc_fixture_01",
+            "name": "search_docs",
+            "arguments": {
+              "query": "blood"
+            }
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_fixture_reason"
+      }
+    },
+    {
+      "type": "done",
+      "reason": "toolUse",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Searching docs.",
+            "thinkingSignature": "{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"}"
+          },
+          {
+            "type": "toolCall",
+            "id": "call_fixture_01|fc_fixture_01",
+            "name": "search_docs",
+            "arguments": {
+              "query": "blood"
+            }
+          }
+        ],
+        "api": "openai-responses",
+        "provider": "openai",
+        "model": "o4-mini",
+        "usage": {
+          "input": 80,
+          "output": 28,
+          "cacheRead": 10,
+          "cacheWrite": 0,
+          "reasoning": 12,
+          "totalTokens": 118,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "responseId": "resp_fixture_reason",
+        "rawStopReason": "completed"
+      }
+    }
+  ]
+}

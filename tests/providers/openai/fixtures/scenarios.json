@@ -1,0 +1,1388 @@
+[
+  {
+    "name": "chat_text_image",
+    "api": "chat-completions",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Describe this screenshot."
+            },
+            {
+              "type": "image",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+2Zc1WQAAAABJRU5ErkJggg==",
+              "mimeType": "image/png"
+            }
+          ],
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxTokens": 128,
+      "temperature": 0.2,
+      "toolChoice": "auto",
+      "sessionId": "sess-fixture-chat-001"
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "data: {\"id\":\"chatcmpl_fixture_text\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini-2025-04-14\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_text\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini-2025-04-14\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Viewing \"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_text\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini-2025-04-14\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"the image.\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_text\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini-2025-04-14\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_text\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini-2025-04-14\",\"choices\":[],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":9,\"total_tokens\":129,\"prompt_tokens_details\":{\"cached_tokens\":20}}}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "name": "chat_history_tool_result_image",
+    "api": "chat-completions",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Read README.md and summarize it.",
+          "timestamp": 0
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "Need to read the file first.",
+              "thinkingSignature": "reasoning_content"
+            },
+            {
+              "type": "text",
+              "text": "I will read the file."
+            },
+            {
+              "type": "toolCall",
+              "id": "call_prev_1",
+              "name": "read_file",
+              "arguments": {
+                "path": "README.md"
+              }
+            }
+          ],
+          "api": "openai-completions",
+          "provider": "openai",
+          "model": "gpt-4.1-mini",
+          "usage": {
+            "input": 10,
+            "output": 5,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "totalTokens": 15,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          },
+          "stopReason": "toolUse",
+          "timestamp": 0
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "call_prev_1",
+          "toolName": "read_file",
+          "content": [
+            {
+              "type": "text",
+              "text": "Project README contents."
+            },
+            {
+              "type": "image",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+2Zc1WQAAAABJRU5ErkJggg==",
+              "mimeType": "image/png"
+            }
+          ],
+          "isError": false,
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxTokens": 64
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "data: {\"id\":\"chatcmpl_fixture_history\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Summarized.\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_history\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_history\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":75,\"completion_tokens\":4,\"total_tokens\":79}}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "name": "chat_reasoning_tools",
+    "api": "chat-completions",
+    "model": {
+      "id": "o4-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxTokens": 256,
+      "reasoningEffort": "high",
+      "toolChoice": "auto"
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "data: {\"id\":\"chatcmpl_fixture_reason\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"o4-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Check \"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_reason\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"o4-mini\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"inputs.\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_reason\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"o4-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_search_1\",\"type\":\"function\",\"function\":{\"name\":\"search_docs\",\"arguments\":\"{\\\"query\\\":\"}}]},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_reason\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"o4-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"blood\"}}]},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_reason\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"o4-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_reason\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"o4-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_read_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"README.md\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_reason\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"o4-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_reason\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"o4-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":80,\"completion_tokens\":42,\"total_tokens\":122,\"prompt_tokens_details\":{\"cached_tokens\":10},\"completion_tokens_details\":{\"reasoning_tokens\":18}}}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "name": "chat_error_http_401",
+    "api": "chat-completions",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-invalid-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 401,
+      "contentType": "application/json",
+      "body": "{\"error\":{\"message\":\"Incorrect API key provided: fixture-invalid-key.\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_api_key\"}}"
+    }
+  },
+  {
+    "name": "chat_error_content_filter",
+    "api": "chat-completions",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "data: {\"id\":\"chatcmpl_fixture_filter\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Blocked\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_filter\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "name": "chat_missing_finish",
+    "api": "chat-completions",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "data: {\"id\":\"chatcmpl_fixture_missing\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"No finish\"},\"finish_reason\":null}]}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "name": "chat_malformed_sse",
+    "api": "chat-completions",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "data: {\"id\":\"chatcmpl_fixture_bad\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"choices\":[\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "name": "chat_bad_tool_arguments",
+    "api": "chat-completions",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "data: {\"id\":\"chatcmpl_fixture_badargs\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_bad_1\",\"type\":\"function\",\"function\":{\"name\":\"search_docs\",\"arguments\":\"[]\"}}]},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_badargs\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "name": "chat_truncated_tool_call",
+    "api": "chat-completions",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "data: {\"id\":\"chatcmpl_fixture_trunc\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_trunc_1\",\"type\":\"function\",\"function\":{\"name\":\"search_docs\",\"arguments\":\"{\\\"query\\\":\\\"blood\"}}]},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_fixture_trunc\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "name": "responses_text_image_usage",
+    "api": "responses",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Describe this screenshot."
+            },
+            {
+              "type": "image",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+2Zc1WQAAAABJRU5ErkJggg==",
+              "mimeType": "image/png"
+            }
+          ],
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxTokens": 128,
+      "temperature": 0.2,
+      "toolChoice": "auto",
+      "sessionId": "sess-fixture-responses-001"
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_fixture_text\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_fixture_01\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"Viewing \",\"item_id\":\"msg_fixture_01\"}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"image.\",\"item_id\":\"msg_fixture_01\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_fixture_01\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Viewing image.\",\"annotations\":[]}]}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_fixture_text\",\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_fixture_01\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Viewing image.\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":140,\"output_tokens\":11,\"total_tokens\":151,\"input_tokens_details\":{\"cached_tokens\":30},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+      ]
+    }
+  },
+  {
+    "name": "responses_reasoning_tools",
+    "api": "responses",
+    "model": {
+      "id": "o4-mini",
+      "provider": "openai",
+      "api": "openai-responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxTokens": 256,
+      "reasoningEffort": "high"
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_fixture_reason\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[]}}\n\n",
+        "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"Searching \"}\n\n",
+        "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"docs.\"}\n\n",
+        "event: response.reasoning_summary_part.done\ndata: {\"type\":\"response.reasoning_summary_part.done\",\"output_index\":0,\"summary_index\":0}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"fc_fixture_01\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_fixture_01\",\"name\":\"search_docs\",\"arguments\":\"\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"item_id\":\"fc_fixture_01\",\"delta\":\"{\\\"query\\\":\"}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"item_id\":\"fc_fixture_01\",\"delta\":\"\\\"blood\"}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"item_id\":\"fc_fixture_01\",\"delta\":\"\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"fc_fixture_01\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_fixture_01\",\"name\":\"search_docs\",\"arguments\":\"{\\\"query\\\":\\\"blood\\\"}\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_fixture_reason\",\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"id\":\"rs_fixture_01\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Searching docs.\"}],\"encrypted_content\":\"enc_fixture_reasoning_01\"},{\"id\":\"fc_fixture_01\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_fixture_01\",\"name\":\"search_docs\",\"arguments\":\"{\\\"query\\\":\\\"blood\\\"}\"}],\"usage\":{\"input_tokens\":90,\"output_tokens\":28,\"total_tokens\":118,\"input_tokens_details\":{\"cached_tokens\":10},\"output_tokens_details\":{\"reasoning_tokens\":12}}}}\n\n"
+      ]
+    }
+  },
+  {
+    "name": "responses_error_http_429",
+    "api": "responses",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-rate-limited-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 429,
+      "contentType": "application/json",
+      "headers": {
+        "retry-after": "0"
+      },
+      "body": "{\"error\":{\"message\":\"Rate limit reached for fixture requests.\",\"type\":\"requests\",\"param\":null,\"code\":\"rate_limit_exceeded\"}}"
+    }
+  },
+  {
+    "name": "responses_stream_error_event",
+    "api": "responses",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stream_error\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n",
+        "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"fixture upstream failure\",\"param\":null}\n\n"
+      ]
+    }
+  },
+  {
+    "name": "responses_missing_terminal",
+    "api": "responses",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_fixture_noterm\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_noterm\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"Cut off\"}\n\n"
+      ]
+    }
+  },
+  {
+    "name": "responses_unfinished_tool_call",
+    "api": "responses",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_unfinished\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"fc_unfinished\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_unfinished\",\"name\":\"search_docs\",\"arguments\":\"\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{\\\"query\\\":\\\"blood\\\"}\"}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_unfinished\",\"object\":\"response\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":20,\"output_tokens\":5,\"total_tokens\":25}}}\n\n"
+      ]
+    }
+  },
+  {
+    "name": "responses_incomplete_length",
+    "api": "responses",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "context": {
+      "systemPrompt": "You are a precise coding assistant.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply briefly.",
+          "timestamp": 0
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_docs",
+          "description": "Search project documentation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read a file from disk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "options": {
+      "apiKey": "fixture-openai-key",
+      "maxRetries": 0
+    },
+    "http": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "frames": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_incomplete\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_incomplete\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"Partial answer\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_incomplete\",\"type\":\"message\",\"status\":\"incomplete\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Partial answer\",\"annotations\":[]}]}}\n\n",
+        "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_incomplete\",\"object\":\"response\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[{\"id\":\"msg_incomplete\",\"type\":\"message\",\"status\":\"incomplete\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Partial answer\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":35,\"output_tokens\":16,\"total_tokens\":51}}}\n\n"
+      ]
+    }
+  }
+]
