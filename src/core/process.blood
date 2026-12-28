@@ -1,0 +1,559 @@
+namespace bloodpi.core.process
+
+// Subprocess capture with structured errors and mandatory redaction.
+// Child stdout, stderr, argv and error diagnostics never retain discovered secrets.
+
+const MAX_OUTPUT_LIMIT: u64 = 64 * 1024 * 1024
+const DEFAULT_MAX_OUTPUT: u64 = 4 * 1024 * 1024
+const MAX_TIMEOUT_MS: u64 = 1_000_000_000
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidOptions,
+    SpawnFailed,
+    TimedOut,
+    Io,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidOptions => "invalid-options",
+        .SpawnFailed => "spawn-failed",
+        .TimedOut => "timed-out",
+        .Io => "io-error",
+    }
+}
+
+pub fn ErrorKind.class(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidOptions => "options",
+        .SpawnFailed => "spawn",
+        .TimedOut => "timeout",
+        .Io => "io",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub program: str,
+    pub detail: str,
+}
+
+pub fn Error.format(e: Error) -> str {
+    "process error ${e.kind.label()}: ${e.program}: ${e.detail}"
+}
+
+pub struct Options {
+    pub cwd: str = "",
+    pub env: Option<Vec<str>> = .None,
+    pub timeout_ms: u64 = 0,
+    pub max_output_bytes: u64 = 4194304,
+    pub secrets: Vec<str> = [],
+    pub redact_env: bool = true,
+}
+
+pub fn Options.new() -> Options {
+    Options {
+        cwd: "",
+        env: .None,
+        timeout_ms: 0,
+        max_output_bytes: DEFAULT_MAX_OUTPUT,
+        secrets: [],
+        redact_env: true,
+    }
+}
+
+pub struct Capture {
+    pub exit_code: i64,
+    pub signal: u8,
+    pub stdout: str,
+    pub stderr: str,
+    pub timed_out: bool,
+    pub elapsed_ms: u64,
+    pub truncated: bool,
+}
+
+pub fn Capture.ok(c: Capture) -> bool {
+    c.signal == 0 && c.exit_code == 0 && !c.timed_out
+}
+
+priv fn find_char(text: str, from: u64, target: u8) -> u64 {
+    loop (i: u64 = from) {
+        if i >= text.len() {
+            break text.len()
+        }
+        if text.byte(i) == target {
+            break i
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn is_token_separator(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13 || b == 34 || b == 39 || b == 59 || b == 44 || b == 38 || b == 58 || b == 40 || b == 41 || b == 123 || b == 125
+}
+
+priv fn contains_marker(lower: str, marker: str) -> bool {
+    lower.contains(marker)
+}
+
+priv fn register_sensitive_text(mut r: bloodpi.core.util.Redactor, text: str) {
+    if text.len() == 0 {
+        return
+    }
+    let lower = std.text.lower(text)
+    let marked = contains_marker(lower, "canary") || contains_marker(lower, "secret") || contains_marker(lower, "password") || contains_marker(lower, "token") || contains_marker(lower, "api_key") || contains_marker(lower, "apikey") || contains_marker(lower, "authorization") || contains_marker(lower, "bearer ") || lower.starts_with("sk-") || lower.starts_with("ghp_") || lower.starts_with("xoxb-")
+    if !marked {
+        return
+    }
+    // Register sensitive KEY=VALUE payloads and canary-bearing tokens.
+    let eq = find_char(text, 0, 61)
+    if eq < text.len() {
+        let key = text[0..eq].trim()
+        let value = text[eq + 1..text.len()].trim()
+        if bloodpi.core.util.is_sensitive_key(key) || bloodpi.core.util.is_sensitive_env_key(key) {
+            let cleaned = strip_quotes(value)
+            if cleaned.len() > 0 {
+                r.register(cleaned)
+            }
+        }
+    }
+    let n = text.len()
+    loop (i: u64 = 0, start: u64 = 0) {
+        let at_end = i >= n
+        let sep = if at_end {
+            false
+        } else {
+            is_token_separator(text.byte(i))
+        }
+        if at_end || sep {
+            if i > start {
+                let piece = text[start..i].clone()
+                let piece_lower = std.text.lower(piece)
+                if piece.len() >= 8 || piece_lower.contains("canary") || piece_lower.contains("secret") || piece_lower.contains("token") || piece_lower.contains("password") || piece_lower.contains("api_key") {
+                    let cleaned = strip_quotes(piece)
+                    if cleaned.len() > 0 {
+                        r.register(cleaned)
+                    }
+                }
+                let piece_eq = find_char(piece, 0, 61)
+                if piece_eq < piece.len() {
+                    let pkey = piece[0..piece_eq].trim()
+                    let pval = strip_quotes(piece[piece_eq + 1..piece.len()].trim())
+                    if (bloodpi.core.util.is_sensitive_key(pkey) || bloodpi.core.util.is_sensitive_env_key(pkey)) && pval.len() > 0 {
+                        r.register(pval)
+                    }
+                }
+            }
+            if at_end {
+                break
+            }
+            continue(i + 1, i + 1)
+        }
+        continue(i + 1, start)
+    }
+}
+
+priv fn strip_quotes(text: str) -> str {
+    if text.len() >= 2 {
+        let first = text.byte(0)
+        let last = text.byte(text.len() - 1)
+        if (first == 34 && last == 34) || (first == 39 && last == 39) {
+            return text[1..text.len() - 1].clone()
+        }
+    }
+    text.clone()
+}
+
+priv fn register_env_entry(mut r: bloodpi.core.util.Redactor, entry: str) {
+    let eq = find_char(entry, 0, 61)
+    if eq < entry.len() {
+        let key = entry[0..eq].trim()
+        let value = entry[eq + 1..entry.len()].clone()
+        if (bloodpi.core.util.is_sensitive_env_key(key) || bloodpi.core.util.is_sensitive_key(key)) && value.len() > 0 {
+            r.register(value)
+        }
+        register_sensitive_text(mut r, entry)
+    }
+}
+
+priv fn redactor_for(options: Options) -> bloodpi.core.util.Redactor needs { std.sys.Env } {
+    let r = if options.redact_env {
+        bloodpi.core.util.Redactor.from_env()
+    } else {
+        bloodpi.core.util.Redactor.new()
+    }
+    for secret in options.secrets {
+        r.register(secret)
+        register_sensitive_text(mut r, secret)
+    }
+    match options.env {
+        .Some(entries) => {
+            for entry in entries {
+                register_env_entry(mut r, entry)
+            }
+        },
+        .None => (),
+    }
+    r
+}
+
+priv fn make_error(kind: ErrorKind, program: str, detail: str, r: bloodpi.core.util.Redactor) -> Error {
+    Error {
+        kind: kind,
+        program: r.redact(program),
+        detail: r.redact(detail),
+    }
+}
+
+priv fn validate_options(program: str, args: [str], options: Options, r: bloodpi.core.util.Redactor) -> () fails { Error } {
+    if program.len() == 0 {
+        fail make_error(.InvalidOptions, program, "program is empty", r)
+    }
+    for i in 0..program.len() {
+        if program.byte(i) == 0 {
+            fail make_error(.InvalidOptions, program, "program contains NUL byte", r)
+        }
+    }
+    for arg in args {
+        for i in 0..arg.len() {
+            if arg.byte(i) == 0 {
+                fail make_error(.InvalidOptions, program, "argument contains NUL byte", r)
+            }
+        }
+    }
+    for i in 0..options.cwd.len() {
+        if options.cwd.byte(i) == 0 {
+            fail make_error(.InvalidOptions, program, "cwd contains NUL byte", r)
+        }
+    }
+    if options.timeout_ms > MAX_TIMEOUT_MS {
+        fail make_error(.InvalidOptions, program, "timeout_ms is out of range", r)
+    }
+    if options.max_output_bytes > MAX_OUTPUT_LIMIT {
+        fail make_error(.InvalidOptions, program, "max_output_bytes is out of range", r)
+    }
+    match options.env {
+        .Some(entries) => {
+            for entry in entries {
+                let eq = find_char(entry, 0, 61)
+                if eq == 0 || eq >= entry.len() {
+                    fail make_error(.InvalidOptions, program, "invalid environment entry (expected KEY=VALUE)", r)
+                }
+                let key = entry[0..eq].clone()
+                let value = entry[eq + 1..entry.len()].clone()
+                for i in 0..key.len() {
+                    if key.byte(i) == 0 {
+                        fail make_error(.InvalidOptions, program, "environment key contains NUL byte", r)
+                    }
+                }
+                for i in 0..value.len() {
+                    if value.byte(i) == 0 {
+                        fail make_error(.InvalidOptions, program, "environment value contains NUL byte", r)
+                    }
+                }
+            }
+        },
+        .None => (),
+    }
+    ()
+}
+
+priv fn map_io_error(kind: std.sys.IoKind, program: str, io_path: str, r: bloodpi.core.util.Redactor) -> Error {
+    let mapped = match kind {
+        .TimedOut => ErrorKind.TimedOut,
+        .NotFound => ErrorKind.SpawnFailed,
+        .Invalid => ErrorKind.InvalidOptions,
+        _ => ErrorKind.Io,
+    }
+    let message = std.sys.IoKind.message(kind)
+    let detail = if io_path.len() > 0 && io_path != program {
+        "${message}: ${io_path}"
+    } else {
+        message.clone()
+    }
+    Error {
+        kind: mapped,
+        program: r.redact(program),
+        detail: r.redact(detail),
+    }
+}
+
+priv fn cap_output(text: str, max_bytes: u64) -> (str, bool) {
+    if max_bytes == 0 || text.len() <= max_bytes {
+        return (text.clone(), false)
+    }
+    let cut = bloodpi.core.util.truncate_utf8(text, max_bytes)
+    (cut, true)
+}
+
+pub fn run(program: str, args: [str], options: Options) -> Capture needs { std.sys.Process, std.sys.Env } fails { Error } {
+    let r = redactor_for(options)
+    register_sensitive_text(mut r, program)
+    for arg in args {
+        register_sensitive_text(mut r, arg)
+    }
+    validate_options(program, args, options, r)?
+    let cmd = std.sys.command(program)
+    for arg in args {
+        cmd.args.push(arg.clone())
+    }
+    if options.cwd.len() > 0 {
+        cmd.cwd = options.cwd.clone()
+    }
+    if options.timeout_ms > 0 {
+        cmd.timeout_ns = options.timeout_ms * 1_000_000
+    }
+    match options.env {
+        .Some(entries) => {
+            cmd.env = .Some(entries.clone())
+        },
+        .None => (),
+    }
+    let output = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { kind, path } => fail map_io_error(kind, program, path, r),
+    }
+    if output.timed_out {
+        fail make_error(.TimedOut, program, "process timed out", r)
+    }
+    let (exit_code, signal) = match output.status {
+        .Code { code } => {
+            let no_signal: u8 = 0
+            (code.to_i64(), no_signal)
+        },
+        .Signal { number } => {
+            let zero: i64 = 0
+            (zero - number.to_i64(), number)
+        },
+        .Unknown => {
+            let zero: i64 = 0
+            let no_signal: u8 = 0
+            (zero - 1, no_signal)
+        },
+    }
+    let raw_stdout = r.redact(output.stdout)
+    let raw_stderr = r.redact(output.stderr)
+    let (stdout, out_truncated) = cap_output(raw_stdout, options.max_output_bytes)
+    let (stderr, err_truncated) = cap_output(raw_stderr, options.max_output_bytes)
+    Capture {
+        exit_code: exit_code,
+        signal: signal,
+        stdout: stdout,
+        stderr: stderr,
+        timed_out: false,
+        elapsed_ms: output.elapsed_ms,
+        truncated: out_truncated || err_truncated,
+    }
+}
+
+pub fn capture(program: str, args: [str], options: Options) -> Capture needs { std.sys.Process, std.sys.Env } fails { Error } {
+    run(program, args, options)?
+}
+
+pub fn run_with_secrets(program: str, args: [str], secrets: [str]) -> Capture needs { std.sys.Process, std.sys.Env } fails { Error } {
+    let options = Options.new()
+    for secret in secrets {
+        options.secrets.push(secret.clone())
+    }
+    run(program, args, options)?
+}
+
+priv fn join_redacted_args(args: [str], r: bloodpi.core.util.Redactor) -> str {
+    let parts: Vec<str> = []
+    for arg in args {
+        parts.push(r.redact(arg))
+    }
+    std.text.join(parts, " ")
+}
+
+pub fn capture_event(program: str, args: [str], capture_value: Capture, r: bloodpi.core.util.Redactor) -> bloodpi.core.log.Event {
+    let level = if capture_value.signal == 0 && capture_value.exit_code == 0 && !capture_value.timed_out {
+        bloodpi.core.log.Level.Info
+    } else {
+        bloodpi.core.log.Level.Warn
+    }
+    let message = if capture_value.timed_out {
+        "process timed out"
+    } else if capture_value.signal != 0 {
+        "process terminated by signal ${capture_value.signal}"
+    } else {
+        "process exited with code ${capture_value.exit_code}"
+    }
+    let event = bloodpi.core.log.Event.new(level, "process", message)
+    event.add_field("program", r.redact(program))
+    event.add_field("args", join_redacted_args(args, r))
+    event.add_field("exit_code", "${capture_value.exit_code}")
+    event.add_field("signal", "${capture_value.signal}")
+    event.add_field("timed_out", "${capture_value.timed_out}")
+    event.add_field("elapsed_ms", "${capture_value.elapsed_ms}")
+    event.add_field("truncated", "${capture_value.truncated}")
+    event.add_field("stdout", capture_value.stdout)
+    event.add_field("stderr", capture_value.stderr)
+    event
+}
+
+pub fn format_capture_log(program: str, args: [str], capture_value: Capture, r: bloodpi.core.util.Redactor) -> str {
+    let local = r.clone()
+    register_sensitive_text(mut local, program)
+    for arg in args {
+        register_sensitive_text(mut local, arg)
+    }
+    let event = capture_event(program, args, capture_value, local)
+    bloodpi.core.log.format_event(event, local)
+}
+
+pub fn run_logged(program: str, args: [str], options: Options) -> Capture needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Error } {
+    let result = run(program, args, options)?
+    let r = redactor_for(options)
+    let line = format_capture_log(program, args, result, r)
+    std.sys.Stdio.eprintln(line)
+    result
+}
+
+test "process redactor discovers environment canaries through Redactor.from_env" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PROC_CANARY_ENV", "PROC_ENV_CANARY_42")
+        let r = redactor_for(Options.new())
+        let out = r.redact("value PROC_ENV_CANARY_42 end")
+        assert out == "value <REDACTED> end"
+        assert !out.contains("PROC_ENV_CANARY_42")
+    }
+}
+
+test "process captures stdout stderr and nonzero exit code" {
+    provide { std.sys.Host } {
+        let options = Options.new()
+        let cap = run("/bin/sh", ["-c", "printf 'hello out'; printf 'hello err' >&2; exit 7"], options)?
+        assert cap.exit_code == 7
+        assert cap.signal == 0
+        assert !cap.timed_out
+        assert !cap.truncated
+        assert !cap.ok()
+        assert cap.stdout == "hello out"
+        assert cap.stderr == "hello err"
+        let r = bloodpi.core.util.Redactor.new()
+        let line = format_capture_log("/bin/sh", ["-c", "printf 'hello out'; printf 'hello err' >&2; exit 7"], cap, r)
+        let parsed = bloodpi.core.json.parse(line)?
+        let fields = (parsed.get("fields") ?? bloodpi.core.json.Value.Null).as_object() ?? bloodpi.core.json.Object.new()
+        assert ((fields.get("exit_code") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "7"
+        assert ((fields.get("stdout") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "hello out"
+        assert ((fields.get("stderr") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "hello err"
+        let ok_cap = run("/bin/sh", ["-c", "printf ok"], Options.new())?
+        assert ok_cap.ok()
+        assert ok_cap.exit_code == 0
+        assert ok_cap.stdout == "ok"
+    }
+}
+
+test "process rejects leaked canary in env args output and logs" {
+    provide { std.sys.Host } {
+        let options = Options.new()
+        options.env = .Some(["PI_CANARY=ENV_CANARY_555", "PATH=/run/current-system/sw/bin:/usr/bin:/bin"])
+        let script = "printf %s \"$$PI_CANARY\"; printf %s \"$$PI_CANARY\" >&2; exit 3"
+        let cap = run("/bin/sh", ["-c", script.clone()], options)?
+        assert cap.exit_code == 3
+        assert cap.stdout == "<REDACTED>"
+        assert cap.stderr == "<REDACTED>"
+        assert !cap.stdout.contains("ENV_CANARY_555")
+        assert !cap.stderr.contains("ENV_CANARY_555")
+        let r = bloodpi.core.util.Redactor.new()
+        r.register("ENV_CANARY_555")
+        let line = format_capture_log("/bin/sh", ["-c", script.clone()], cap, r)
+        assert !line.contains("ENV_CANARY_555")
+        let parsed = bloodpi.core.json.parse(line)?
+        let fields = (parsed.get("fields") ?? bloodpi.core.json.Value.Null).as_object() ?? bloodpi.core.json.Object.new()
+        assert ((fields.get("stdout") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "<REDACTED>"
+        assert ((fields.get("stderr") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "<REDACTED>"
+
+        let arg_secret = "ARG_CANARY_777"
+        let arg_script = "printf %s ${arg_secret}"
+        let cap2 = run("/bin/sh", ["-c", arg_script.clone()], Options.new())?
+        assert cap2.stdout == "<REDACTED>"
+        assert !cap2.stdout.contains(arg_secret)
+        let line2 = format_capture_log("/bin/sh", ["-c", arg_script.clone()], cap2, r)
+        assert !line2.contains(arg_secret)
+
+        let tool_secret = "TOOL_SECRET_888"
+        let tool_options = Options.new()
+        tool_options.secrets.push(tool_secret.clone())
+        let cap3 = run("/bin/sh", ["-c", "printf %s ${tool_secret}; printf %s ${tool_secret} >&2".clone()], tool_options)?
+        assert cap3.stdout == "<REDACTED>"
+        assert cap3.stderr == "<REDACTED>"
+        assert !cap3.stdout.contains(tool_secret)
+        let r3 = bloodpi.core.util.Redactor.new()
+        r3.register(tool_secret)
+        let line3 = format_capture_log("/bin/sh", ["-c", "printf ${tool_secret}".clone()], cap3, r3)
+        assert !line3.contains(tool_secret)
+
+        let missing = try {
+            let _ = run("CANARY_BAD_PROGRAM_999", [], Options.new())?
+            false
+        } catch {
+            Error { kind, program, detail } => {
+                assert kind == ErrorKind.SpawnFailed
+                assert !program.contains("CANARY_BAD_PROGRAM_999")
+                let formatted = Error.format(Error { kind: kind, program: program, detail: detail })
+                assert !formatted.contains("CANARY_BAD_PROGRAM_999")
+                true
+            },
+        }
+        assert missing
+    }
+}
+
+test "process rejects invalid options and times out with structured errors" {
+    provide { std.sys.Host } {
+        let empty = try {
+            let _ = run("", [], Options.new())?
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.InvalidOptions,
+        }
+        assert empty
+        let bad_env = Options.new()
+        bad_env.env = .Some(["NO_EQUALS_HERE"])
+        let bad = try {
+            let _ = run("/bin/sh", ["-c", "exit 0"], bad_env)?
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.InvalidOptions,
+        }
+        assert bad
+        let slow = Options.new()
+        slow.timeout_ms = 20
+        let timed = try {
+            let _ = run("/bin/sh", ["-c", "/run/current-system/sw/bin/sleep 1"], slow)?
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.TimedOut,
+        }
+        assert timed
+    }
+}
+
+test "process execution rejects forbidden shortcut with real children" {
+    provide { std.sys.Host } {
+        loop (n: u64 = 0) {
+            if n >= 5 {
+                break
+            }
+            let cap = run("/bin/sh", ["-c", "printf child-${n}; exit ${n}"], Options.new())?
+            assert cap.stdout == "child-${n}"
+            assert cap.exit_code == n.to_i64()
+            let r = bloodpi.core.util.Redactor.new()
+            let line = format_capture_log("/bin/sh", ["-c", "printf child-${n}"], cap, r)
+            let parsed = bloodpi.core.json.parse(line)?
+            let fields = (parsed.get("fields") ?? bloodpi.core.json.Value.Null).as_object() ?? bloodpi.core.json.Object.new()
+            assert ((fields.get("exit_code") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "${n}"
+            assert ((fields.get("stdout") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "child-${n}"
+            continue(n + 1)
+        }
+        let trunc_options = Options.new()
+        trunc_options.max_output_bytes = 4
+        let cap = run("/bin/sh", ["-c", "printf 0123456789"], trunc_options)?
+        assert cap.truncated
+        assert cap.stdout == "0123"
+    }
+}

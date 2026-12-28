@@ -1,0 +1,548 @@
+namespace bloodpi.core.fs
+
+// Safe path helpers and bounded filesystem operations with structured errors.
+
+const MAX_PATH_BYTES: u64 = 4096
+const DEFAULT_MAX_READ: u64 = 8 * 1024 * 1024
+const MAX_READ_LIMIT: u64 = 64 * 1024 * 1024
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidPath,
+    NulByte,
+    Traversal,
+    NotRelative,
+    NotFound,
+    PermissionDenied,
+    AlreadyExists,
+    NotDirectory,
+    IsDirectory,
+    NotEmpty,
+    InvalidUtf8,
+    TooLarge,
+    Io,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidPath => "invalid-path",
+        .NulByte => "nul-byte",
+        .Traversal => "path-traversal",
+        .NotRelative => "not-relative",
+        .NotFound => "not-found",
+        .PermissionDenied => "permission-denied",
+        .AlreadyExists => "already-exists",
+        .NotDirectory => "not-directory",
+        .IsDirectory => "is-directory",
+        .NotEmpty => "not-empty",
+        .InvalidUtf8 => "invalid-utf8",
+        .TooLarge => "too-large",
+        .Io => "io-error",
+    }
+}
+
+pub fn ErrorKind.class(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidPath | .NulByte | .Traversal | .NotRelative => "path",
+        .NotFound => "not-found",
+        .PermissionDenied => "permission",
+        .AlreadyExists | .NotDirectory | .IsDirectory | .NotEmpty => "conflict",
+        .InvalidUtf8 => "encoding",
+        .TooLarge => "limit",
+        .Io => "io",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub op: str,
+    pub path: str,
+    pub detail: str,
+}
+
+pub fn Error.format(e: Error) -> str {
+    "fs error ${e.kind.label()} (${e.op}) path ${e.path}: ${e.detail}"
+}
+
+priv fn path_error(kind: ErrorKind, op: str, path: str, detail: str) -> Error {
+    Error { kind: kind, op: op.clone(), path: path.clone(), detail: detail.clone() }
+}
+
+priv fn validate_path_chars(path: str, op: str) -> () fails { Error } {
+    if path.len() == 0 {
+        fail path_error(.InvalidPath, op, path, "path is empty")
+    }
+    if path.len() > MAX_PATH_BYTES {
+        fail path_error(.InvalidPath, op, path, "path is too long")
+    }
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 0 {
+            fail path_error(.NulByte, op, path, "path contains NUL byte")
+        }
+        if b < 32 || b == 127 {
+            fail path_error(.InvalidPath, op, path, "path contains control character")
+        }
+    }
+    ()
+}
+
+priv fn has_drive_prefix(path: str) -> bool {
+    if path.len() < 2 {
+        return false
+    }
+    if path.byte(1) != 58 {
+        return false
+    }
+    let b = path.byte(0)
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+pub fn normalize_path(path: str) -> str fails { Error } {
+    validate_path_chars(path, "normalize_path")?
+    let absolute = path.byte(0) == 47 || path.byte(0) == 92
+    if has_drive_prefix(path) {
+        fail path_error(.InvalidPath, "normalize_path", path, "drive-prefixed paths are not allowed")
+    }
+    let parts: Vec<str> = []
+    let start_pos = if absolute { 1 } else { 0 }
+    let total = path.len()
+    loop (pos: u64 = start_pos, seg_start: u64 = start_pos) {
+        let at_end = pos >= total
+        let separator = if at_end {
+            false
+        } else {
+            let b = path.byte(pos)
+            b == 47 || b == 92
+        }
+        if at_end || separator {
+            if pos > seg_start {
+                let segment = path[seg_start..pos].clone()
+                if segment == "." {
+                    ()
+                } else if segment == ".." {
+                    if parts.is_empty() {
+                        fail path_error(.Traversal, "normalize_path", path, "path escapes above its root")
+                    }
+                    parts.truncate(parts.len() - 1)
+                } else {
+                    parts.push(segment)
+                }
+            }
+            if at_end {
+                break
+            }
+            continue(pos + 1, pos + 1)
+        }
+        continue(pos + 1, seg_start)
+    }
+    let joined = std.text.join(parts, "/")
+    if absolute {
+        if joined.len() == 0 {
+            return "/"
+        }
+        return "/${joined}"
+    }
+    if joined.len() == 0 {
+        return "."
+    }
+    joined
+}
+
+pub fn join_path(base: str, child: str) -> str fails { Error } {
+    validate_path_chars(base, "join_path")?
+    validate_path_chars(child, "join_path")?
+    if child.byte(0) == 47 || child.byte(0) == 92 || has_drive_prefix(child) {
+        fail path_error(.NotRelative, "join_path", child, "child path must be relative")
+    }
+    let base_norm = normalize_path(base)?
+    let child_norm = normalize_path(child)?
+    if child_norm == "." {
+        return base_norm
+    }
+    if base_norm == "." {
+        return child_norm
+    }
+    if base_norm == "/" {
+        return "/${child_norm}"
+    }
+    "${base_norm}/${child_norm}"
+}
+
+pub fn resolve_under(root: str, relative: str) -> str fails { Error } {
+    validate_path_chars(root, "resolve_under")?
+    validate_path_chars(relative, "resolve_under")?
+    if root.byte(0) != 47 {
+        fail path_error(.InvalidPath, "resolve_under", root, "root must be an absolute path")
+    }
+    if relative.byte(0) == 47 || relative.byte(0) == 92 || has_drive_prefix(relative) {
+        fail path_error(.NotRelative, "resolve_under", relative, "relative path must not be absolute")
+    }
+    let root_norm = normalize_path(root)?
+    let rel_norm = normalize_path(relative)?
+    if rel_norm == "." {
+        return root_norm
+    }
+    let combined = if root_norm == "/" {
+        "/${rel_norm}"
+    } else {
+        "${root_norm}/${rel_norm}"
+    }
+    let result = normalize_path(combined)?
+    let root_prefix = if root_norm == "/" {
+        "/"
+    } else {
+        "${root_norm}/"
+    }
+    if result == root_norm || result == "/" || result.starts_with(root_prefix) {
+        return result
+    }
+    fail path_error(.Traversal, "resolve_under", relative, "resolved path escapes the root")
+}
+
+pub fn is_safe_relative(path: str) -> bool {
+    validate_path_chars(path, "is_safe_relative") catch {
+        Error { .. } => {
+            return false
+        },
+    }
+    if path.byte(0) == 47 || path.byte(0) == 92 || has_drive_prefix(path) {
+        return false
+    }
+    let normalized = try {
+        normalize_path(path)?
+    } catch {
+        Error { .. } => {
+            return false
+        },
+    }
+    normalized != "/"
+}
+
+pub fn parent_path(path: str) -> Option<str> {
+    if path.len() == 0 {
+        return .None
+    }
+    let found: u64 = path.len()
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 47 || b == 92 {
+            found = i
+        }
+    }
+    if found >= path.len() {
+        return .None
+    }
+    if found == 0 {
+        return .Some("/")
+    }
+    .Some(path[0..found].clone())
+}
+
+pub fn file_name(path: str) -> Option<str> {
+    if path.len() == 0 {
+        return .None
+    }
+    let start: u64 = 0
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 47 || b == 92 {
+            start = i + 1
+        }
+    }
+    if start >= path.len() {
+        return .None
+    }
+    .Some(path[start..path.len()].clone())
+}
+
+priv fn from_io(op: str, path: str, kind: std.sys.IoKind) -> Error {
+    let mapped = match kind {
+        .NotFound => ErrorKind.NotFound,
+        .Denied => ErrorKind.PermissionDenied,
+        .Exists => ErrorKind.AlreadyExists,
+        .NotDir => ErrorKind.NotDirectory,
+        .IsDir => ErrorKind.IsDirectory,
+        .Invalid => ErrorKind.InvalidPath,
+        .NotEmpty => ErrorKind.NotEmpty,
+        _ => ErrorKind.Io,
+    }
+    let detail = std.sys.IoKind.message(kind)
+    Error { kind: mapped, op: op.clone(), path: path.clone(), detail: detail.clone() }
+}
+
+priv fn safe_path(path: str, op: str) -> str fails { Error } {
+    normalize_path(path)?
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "exists")?
+    try {
+        std.sys.Fs.exists(safe)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail from_io("exists", safe, kind),
+    }
+}
+
+pub fn make_dir_all(path: str) -> () needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "make_dir_all")?
+    try {
+        std.sys.Fs.make_dir_all(safe)?
+        ()
+    } catch {
+        std.sys.IoError { kind, .. } => fail from_io("make_dir_all", safe, kind),
+    }
+}
+
+pub fn write_text(path: str, text: str) -> () needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "write_text")?
+    try {
+        std.sys.write_text(safe, text)?
+        ()
+    } catch {
+        std.sys.IoError { kind, .. } => fail from_io("write_text", safe, kind),
+    }
+}
+
+pub fn write_atomic(path: str, bytes: [u8]) -> () needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "write_atomic")?
+    try {
+        std.sys.Fs.write_atomic(safe, bytes)?
+        ()
+    } catch {
+        std.sys.IoError { kind, .. } => fail from_io("write_atomic", safe, kind),
+    }
+}
+
+pub fn write_atomic_text(path: str, text: str) -> () needs { std.sys.Fs } fails { Error } {
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() {
+        bytes.push(text.byte(i))
+    }
+    let safe = safe_path(path, "write_atomic_text")?
+    try {
+        std.sys.Fs.write_atomic(safe, bytes)?
+        ()
+    } catch {
+        std.sys.IoError { kind, .. } => fail from_io("write_atomic_text", safe, kind),
+    }
+}
+
+pub fn read_bytes_bounded(path: str, max_bytes: u64) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if max_bytes == 0 || max_bytes > MAX_READ_LIMIT {
+        fail path_error(.TooLarge, "read_bytes_bounded", path, "read limit is out of range")
+    }
+    let safe = safe_path(path, "read_bytes_bounded")?
+    let limit = max_bytes + 1
+    let out = try {
+        std.sys.Fs.read_regular_bounded(safe, limit)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail from_io("read_bytes_bounded", safe, kind),
+    }
+    if out.len() > max_bytes {
+        fail path_error(.TooLarge, "read_bytes_bounded", safe, "file exceeds the read limit")
+    }
+    out.into_vec()
+}
+
+pub fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    read_bytes_bounded(path, DEFAULT_MAX_READ)?
+}
+
+pub fn read_text_bounded(path: str, max_bytes: u64) -> str needs { std.sys.Fs } fails { Error } {
+    let bytes = read_bytes_bounded(path, max_bytes)?
+    try {
+        std.text.from_utf8(bytes)?
+    } catch {
+        std.Malformed { .. } => fail path_error(.InvalidUtf8, "read_text_bounded", path, "file is not valid UTF-8"),
+    }
+}
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    read_text_bounded(path, DEFAULT_MAX_READ)?
+}
+
+pub fn list_dir(path: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "list_dir")?
+    let entries = try {
+        std.sys.Fs.list(safe)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail from_io("list_dir", safe, kind),
+    }
+    let names: Vec<str> = []
+    for entry in entries {
+        names.push(entry.name.clone())
+    }
+    names.sort()
+    names
+}
+
+pub fn remove_tree(path: str) -> () needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "remove_tree")?
+    try {
+        std.sys.Fs.remove_tree(safe)?
+        ()
+    } catch {
+        std.sys.IoError { kind, .. } => fail from_io("remove_tree", safe, kind),
+    }
+}
+
+priv fn path_error_kind(path: str) -> Option<ErrorKind> {
+    match try {
+        normalize_path(path)?
+    } {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e.kind),
+    }
+}
+
+test "path normalization and joins accept normal relative and absolute paths" {
+    assert normalize_path("a/b")? == "a/b"
+    assert normalize_path("./a//b/../c")? == "a/c"
+    assert normalize_path("/a/./b/../c/")? == "/a/c"
+    assert normalize_path(".")? == "."
+    assert normalize_path("a/..")? == "."
+    assert normalize_path("/")? == "/"
+    assert join_path("root", "sub/file")? == "root/sub/file"
+    assert join_path("root", "a/../b")? == "root/b"
+    assert join_path("/base", "dir/file")? == "/base/dir/file"
+    assert is_safe_relative("a/b")
+    assert !is_safe_relative("../x")
+    assert !is_safe_relative("/abs")
+    assert file_name("a/b.txt") == .Some("b.txt")
+    assert parent_path("a/b.txt") == .Some("a")
+    assert file_name("no-slash") == .Some("no-slash")
+    assert parent_path("no-slash") == .None
+}
+
+test "fs hostile paths return structured path errors without silent acceptance" {
+    assert path_error_kind("") == .Some(ErrorKind.InvalidPath)
+    assert path_error_kind("a\0b") == .Some(ErrorKind.NulByte)
+    assert path_error_kind("../x") == .Some(ErrorKind.Traversal)
+    assert path_error_kind("a/../../x") == .Some(ErrorKind.Traversal)
+    assert path_error_kind("/../x") == .Some(ErrorKind.Traversal)
+    assert path_error_kind("a\nb") == .Some(ErrorKind.InvalidPath)
+    assert path_error_kind("C:/Windows") == .Some(ErrorKind.InvalidPath)
+    let bad_join = try {
+        let _ = join_path("root", "/abs")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.NotRelative,
+    }
+    assert bad_join
+    let bad_escape = try {
+        let _ = join_path("root", "../escape")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.Traversal,
+    }
+    assert bad_escape
+}
+
+test "resolve_under confines relative paths to the root" {
+    assert resolve_under("/work/root", "sub/file")? == "/work/root/sub/file"
+    assert resolve_under("/work/root", "a/../b")? == "/work/root/b"
+    assert resolve_under("/work/root", ".")? == "/work/root"
+    let abs = try {
+        let _ = resolve_under("/work/root", "/etc/passwd")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.NotRelative,
+    }
+    assert abs
+    let escape = try {
+        let _ = resolve_under("/work/root", "../etc/passwd")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.Traversal,
+    }
+    assert escape
+    let escape2 = try {
+        let _ = resolve_under("/work/root", "sub/../../x")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.Traversal,
+    }
+    assert escape2
+    let backslash = try {
+        let _ = resolve_under("/work/root", "sub\\..\\..\\x")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.Traversal,
+    }
+    assert backslash
+    let nul = try {
+        let _ = resolve_under("/work/root", "a\0b")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.NulByte,
+    }
+    assert nul
+    let rel_root = try {
+        let _ = resolve_under("relative/root", "x")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.InvalidPath,
+    }
+    assert rel_root
+}
+
+test "fs helpers process real inputs and reject forbidden shortcut with MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        make_dir_all("/work/sub/dir")?
+        assert exists("/work/sub/dir")?
+        write_text("/work/sub/note.txt", "hello")?
+        assert read_text("/work/sub/note.txt")? == "hello"
+        write_atomic("/work/sub/bin.txt", [104, 105])?
+        assert read_text("/work/sub/bin.txt")? == "hi"
+        let names = list_dir("/work/sub")?
+        assert std.text.join(names, ",") == "bin.txt,dir,note.txt"
+        let bounded_ok = read_text_bounded("/work/sub/note.txt", 5)?
+        assert bounded_ok == "hello"
+        let too_large = try {
+            let _ = read_text_bounded("/work/sub/note.txt", 4)?
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.TooLarge,
+        }
+        assert too_large
+        let missing = try {
+            let _ = read_text("/work/sub/missing.txt")?
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.NotFound,
+        }
+        assert missing
+        let missing_exists = exists("/work/sub/missing.txt")?
+        assert !missing_exists
+        let hostile = try {
+            let _ = read_text("../outside")?
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.Traversal,
+        }
+        assert hostile
+        let nul = try {
+            let _ = write_text("/work/bad\0name", "x")?
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.NulByte,
+        }
+        assert nul
+        write_atomic("/work/sub/bad-utf8.bin", [255, 254])?
+        let bad_utf8 = try {
+            let _ = read_text("/work/sub/bad-utf8.bin")?
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.InvalidUtf8,
+        }
+        assert bad_utf8
+        remove_tree("/work/sub/dir")?
+        assert !exists("/work/sub/dir")?
+        assert file_name("a/b.txt") == .Some("b.txt")
+        assert parent_path("a/b.txt") == .Some("a")
+        assert file_name("no-slash") == .Some("no-slash")
+        assert parent_path("no-slash") == .None
+    }
+}

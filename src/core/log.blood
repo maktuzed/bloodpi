@@ -1,0 +1,212 @@
+namespace bloodpi.core.log
+
+// Structured logging with mandatory redaction of secrets in messages and fields.
+
+@derive(Copy, Eq)
+pub enum Level {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+pub fn Level.label(level: Level) -> str {
+    match level {
+        .Debug => "debug",
+        .Info => "info",
+        .Warn => "warn",
+        .Error => "error",
+    }
+}
+
+pub fn Level.from_label(label: str) -> Option<Level> {
+    let lower = std.text.lower(label.trim())
+    if lower == "debug" {
+        return .Some(Level.Debug)
+    }
+    if lower == "info" {
+        return .Some(Level.Info)
+    }
+    if lower == "warn" || lower == "warning" {
+        return .Some(Level.Warn)
+    }
+    if lower == "error" {
+        return .Some(Level.Error)
+    }
+    .None
+}
+
+pub struct Field {
+    pub key: str,
+    pub value: str,
+}
+
+pub fn Field.new(key: str, value: str) -> Field {
+    Field { key: key.clone(), value: value.clone() }
+}
+
+pub struct Event {
+    pub level: Level,
+    pub target: str,
+    pub message: str,
+    pub fields: Vec<Field>,
+}
+
+pub fn Event.new(level: Level, target: str, message: str) -> Event {
+    Event { level: level, target: target.clone(), message: message.clone(), fields: [] }
+}
+
+pub fn Event.add_field(mut e: Event, key: str, value: str) {
+    e.fields.push(Field.new(key, value))
+}
+
+pub fn Event.field(e: Event, key: str) -> Option<str> {
+    for item in e.fields {
+        if item.key == key {
+            return .Some(item.value.clone())
+        }
+    }
+    .None
+}
+
+pub fn format_event(event: Event, r: bloodpi.core.util.Redactor) -> str {
+    let fields = bloodpi.core.json.Object.new()
+    for item in event.fields {
+        let key = r.redact(item.key)
+        let value = if bloodpi.core.util.is_sensitive_key(item.key) {
+            "<REDACTED>"
+        } else {
+            r.redact(item.value)
+        }
+        fields.push(key, bloodpi.core.json.Value.String(value))
+    }
+    let root = bloodpi.core.json.Object.new()
+    root.push("level", bloodpi.core.json.Value.String(event.level.label()))
+    root.push("target", bloodpi.core.json.Value.String(r.redact(event.target)))
+    root.push("message", bloodpi.core.json.Value.String(r.redact(event.message)))
+    root.push("fields", bloodpi.core.json.Value.Object(fields))
+    bloodpi.core.json.stringify(bloodpi.core.json.Value.Object(root))
+}
+
+pub fn format_fields(level: Level, target: str, message: str, fields: Vec<Field>, r: bloodpi.core.util.Redactor) -> str {
+    let event = Event.new(level, target, message)
+    for item in fields {
+        event.fields.push(Field.new(item.key, item.value))
+    }
+    format_event(event, r)
+}
+
+pub fn emit(event: Event, r: bloodpi.core.util.Redactor) -> str needs { std.sys.Stdio } {
+    let line = format_event(event, r)
+    std.sys.Stdio.eprintln(line)
+    line
+}
+
+pub fn emit_fields(level: Level, target: str, message: str, fields: Vec<Field>, r: bloodpi.core.util.Redactor) -> str needs { std.sys.Stdio } {
+    let line = format_fields(level, target, message, fields, r)
+    std.sys.Stdio.eprintln(line)
+    line
+}
+
+pub fn info(target: str, message: str, r: bloodpi.core.util.Redactor) -> str needs { std.sys.Stdio } {
+    emit(Event.new(.Info, target, message), r)
+}
+
+pub fn warn(target: str, message: str, r: bloodpi.core.util.Redactor) -> str needs { std.sys.Stdio } {
+    emit(Event.new(.Warn, target, message), r)
+}
+
+pub fn error(target: str, message: str, r: bloodpi.core.util.Redactor) -> str needs { std.sys.Stdio } {
+    emit(Event.new(.Error, target, message), r)
+}
+
+pub fn format_error_event(target: str, message: str, detail: str, r: bloodpi.core.util.Redactor) -> str {
+    let event = Event.new(.Error, target, message)
+    event.add_field("detail", detail)
+    format_event(event, r)
+}
+
+pub fn join_fields(fields: Vec<Field>) -> str {
+    let out: Vec<str> = []
+    for item in fields {
+        out.push("${item.key}=${item.value}")
+    }
+    std.text.join(out, " ")
+}
+
+test "log formats structured JSON and redacts canaries" {
+    let r = bloodpi.core.util.Redactor.new()
+    r.register("LOG_CANARY_31")
+    let event = Event.new(.Info, "agent.run", "started LOG_CANARY_31")
+    event.add_field("step", "1")
+    event.add_field("Authorization", "Bearer LOG_CANARY_31")
+    event.add_field("max_tokens", "1024")
+    event.add_field("payload", "{\"api_key\":\"LOG_CANARY_31\",\"headers\":{\"authorization\":\"Bearer LOG_CANARY_31\"}}")
+    let line = format_event(event, r)
+    assert !line.contains("LOG_CANARY_31")
+    let parsed = bloodpi.core.json.parse(line)?
+    assert ((parsed.get("level") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "info"
+    assert ((parsed.get("target") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "agent.run"
+    let fields = (parsed.get("fields") ?? bloodpi.core.json.Value.Null).as_object() ?? bloodpi.core.json.Object.new()
+    assert ((fields.get("step") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "1"
+    assert ((fields.get("Authorization") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "<REDACTED>"
+    assert ((fields.get("max_tokens") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "1024"
+    let payload = (fields.get("payload") ?? bloodpi.core.json.Value.Null).as_str() ?? ""
+    assert !payload.contains("LOG_CANARY_31")
+    assert line == format_event(event, r)
+    let parsed_message = (parsed.get("message") ?? bloodpi.core.json.Value.Null).as_str() ?? ""
+    assert parsed_message.contains("<REDACTED>")
+}
+
+test "log redacts sensitive patterns and preserves safe values" {
+    let r = bloodpi.core.util.Redactor.new()
+    let event = Event.new(.Warn, "http", "GET https://user:pw@example.invalid/a?token=QUERY_SECRET_1&limit=5")
+    event.add_field("Cookie", "session=COOKIE_SECRET_2")
+    event.add_field("X-Request-Id", "req-17")
+    event.add_field("message", "password=PW_SECRET_3")
+    let line = format_event(event, r)
+    assert !line.contains("pw@")
+    assert !line.contains("QUERY_SECRET_1")
+    assert !line.contains("COOKIE_SECRET_2")
+    assert !line.contains("PW_SECRET_3")
+    let parsed = bloodpi.core.json.parse(line)?
+    assert ((parsed.get("level") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "warn"
+    let fields = (parsed.get("fields") ?? bloodpi.core.json.Value.Null).as_object() ?? bloodpi.core.json.Object.new()
+    assert ((fields.get("Cookie") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "<REDACTED>"
+    assert ((fields.get("X-Request-Id") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "req-17"
+    let parsed_message = (parsed.get("message") ?? bloodpi.core.json.Value.Null).as_str() ?? ""
+    assert parsed_message.contains("limit=5")
+    assert parsed_message.contains("<REDACTED>")
+}
+
+test "log levels and dynamic events roundtrip" {
+    assert Level.Debug.label() == "debug"
+    assert Level.Error.label() == "error"
+    assert (Level.from_label("WARNING") ?? Level.Debug) == Level.Warn
+    assert (Level.from_label("unknown") ?? Level.Debug) == Level.Debug
+    let r = bloodpi.core.util.Redactor.new()
+    loop (n: u64 = 0) {
+        if n >= 8 {
+            break
+        }
+        let event = Event.new(.Info, "dynamic", "iteration ${n}")
+        event.add_field("n", "${n}")
+        let line = format_event(event, r)
+        let parsed = bloodpi.core.json.parse(line)?
+        let message = (parsed.get("message") ?? bloodpi.core.json.Value.Null).as_str() ?? ""
+        assert message == "iteration ${n}"
+        continue(n + 1)
+    }
+    let quoted = Event.new(.Error, "parser", "line1\nline2 \"quoted\" \\ slash")
+    let line = format_event(quoted, r)
+    let parsed = bloodpi.core.json.parse(line)?
+    assert ((parsed.get("level") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "error"
+    assert ((parsed.get("message") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "line1\nline2 \"quoted\" \\ slash"
+    let detail_line = format_error_event("fs", "open failed", "token=DETAIL_CANARY_44", r)
+    assert !detail_line.contains("DETAIL_CANARY_44")
+    let detail_parsed = bloodpi.core.json.parse(detail_line)?
+    let detail_fields = (detail_parsed.get("fields") ?? bloodpi.core.json.Value.Null).as_object() ?? bloodpi.core.json.Object.new()
+    let detail = (detail_fields.get("detail") ?? bloodpi.core.json.Value.Null).as_str() ?? ""
+    assert detail.contains("<REDACTED>")
+    assert ((detail_parsed.get("target") ?? bloodpi.core.json.Value.Null).as_str() ?? "") == "fs"
+}

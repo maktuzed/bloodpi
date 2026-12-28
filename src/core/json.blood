@@ -1,0 +1,754 @@
+namespace bloodpi.core.json
+
+// Small strict JSON parser and deterministic serializer.
+// Values preserve object key order and number lexemes; errors carry a class, byte offset and path.
+
+const MAX_DEPTH: u64 = 64
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidSyntax,
+    UnexpectedEnd,
+    InvalidString,
+    InvalidEscape,
+    InvalidUnicode,
+    InvalidNumber,
+    TrailingInput,
+    DepthExceeded,
+    InvalidUtf8,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidSyntax => "invalid-syntax",
+        .UnexpectedEnd => "unexpected-end",
+        .InvalidString => "invalid-string",
+        .InvalidEscape => "invalid-escape",
+        .InvalidUnicode => "invalid-unicode",
+        .InvalidNumber => "invalid-number",
+        .TrailingInput => "trailing-input",
+        .DepthExceeded => "depth-exceeded",
+        .InvalidUtf8 => "invalid-utf8",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub offset: u64,
+    pub path: str,
+    pub detail: str,
+}
+
+pub fn Error.format(e: Error) -> str {
+    "json error ${e.kind.label()} at byte ${e.offset} path ${e.path}: ${e.detail}"
+}
+
+pub fn Error.line(e: Error) -> str {
+    e.format()
+}
+
+pub struct Number {
+    pub raw: str,
+}
+
+pub struct Object {
+    pub keys: Vec<str>,
+    pub values: Vec<Value>,
+}
+
+pub enum Value {
+    Null,
+    Bool(bool),
+    Number(Number),
+    String(str),
+    Array(Vec<Value>),
+    Object(Object),
+}
+
+pub fn Object.new() -> Object {
+    Object { keys: [], values: [] }
+}
+
+pub fn Object.push(mut o: Object, key: str, value: Value) {
+    o.keys.push(key.clone())
+    o.values.push(value.clone())
+}
+
+pub fn Object.len(o: Object) -> u64 {
+    o.keys.len()
+}
+
+pub fn Object.get(o: Object, key: str) -> Option<Value> {
+    for i in 0..o.keys.len() {
+        if o.keys[i] == key {
+            return .Some(o.values[i].clone())
+        }
+    }
+    .None
+}
+
+pub fn Value.get(v: Value, key: str) -> Option<Value> {
+    match v {
+        Value.Object(o) => Object.get(o, key),
+        _ => .None,
+    }
+}
+
+pub fn Value.as_str(v: Value) -> Option<str> {
+    match v {
+        Value.String(s) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Value.as_bool(v: Value) -> Option<bool> {
+    match v {
+        Value.Bool(b) => .Some(b),
+        _ => .None,
+    }
+}
+
+pub fn Value.as_number_text(v: Value) -> Option<str> {
+    match v {
+        Value.Number(n) => .Some(n.raw.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Value.as_null(v: Value) -> bool {
+    match v {
+        Value.Null => true,
+        _ => false,
+    }
+}
+
+pub fn Value.as_array(v: Value) -> Option<Vec<Value>> {
+    match v {
+        Value.Array(xs) => .Some(xs.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Value.as_object(v: Value) -> Option<Object> {
+    match v {
+        Value.Object(o) => .Some(o.clone()),
+        _ => .None,
+    }
+}
+
+priv fn error_at(kind: ErrorKind, offset: u64, path: str, detail: str) -> Error {
+    Error { kind: kind, offset: offset, path: path.clone(), detail: detail.clone() }
+}
+
+priv struct Parser {
+    bytes: Vec<u8>,
+    pos: u64,
+}
+
+priv fn peek(p: Parser) -> Option<u8> {
+    if p.pos < p.bytes.len() {
+        .Some(p.bytes[p.pos])
+    } else {
+        .None
+    }
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+priv fn skip_ws(mut p: Parser) {
+    loop (pos: u64 = p.pos) {
+        if pos >= p.bytes.len() {
+            p.pos = pos
+            break
+        }
+        if is_ws(p.bytes[pos]) {
+            continue(pos + 1)
+        }
+        p.pos = pos
+        break
+    }
+}
+
+priv fn hex_value(b: u8) -> Option<u32> {
+    if b >= 48 && b <= 57 {
+        return .Some((b - 48).to_u32())
+    }
+    if b >= 65 && b <= 70 {
+        return .Some((b - 65 + 10).to_u32())
+    }
+    if b >= 97 && b <= 102 {
+        return .Some((b - 97 + 10).to_u32())
+    }
+    .None
+}
+
+priv fn parse_hex4_at(bytes: [u8], at: u64, path: str) -> u32 fails { Error } {
+    if at + 4 > bytes.len() {
+        fail error_at(.UnexpectedEnd, at, path, "incomplete unicode escape")
+    }
+    loop (i: u64 = 0, acc: u32 = 0) {
+        if i >= 4 {
+            break acc
+        }
+        let maybe = hex_value(bytes[at + i])
+        match maybe {
+            .Some(v) => continue(i + 1, acc * 16 + v),
+            .None => fail error_at(.InvalidEscape, at + i, path, "invalid hex digit in unicode escape"),
+        }
+    }
+}
+
+priv fn parse_string(mut p: Parser, path: str) -> str fails { Error } {
+    if p.pos >= p.bytes.len() || p.bytes[p.pos] != 34 {
+        fail error_at(.InvalidSyntax, p.pos, path, "expected string")
+    }
+    let start_pos = p.pos
+    let out = std.bytes.Bytes.new()
+    loop (pos: u64 = p.pos + 1) {
+        if pos >= p.bytes.len() {
+            p.pos = pos
+            fail error_at(.UnexpectedEnd, pos, path, "unterminated string")
+        }
+        let b = p.bytes[pos]
+        if b == 34 {
+            p.pos = pos + 1
+            break
+        }
+        if b < 32 {
+            p.pos = pos
+            fail error_at(.InvalidString, pos, path, "unescaped control character in string")
+        }
+        if b != 92 {
+            out.push_byte(b)
+            continue(pos + 1)
+        }
+        let esc_pos = pos
+        let after_escape = pos + 1
+        if after_escape >= p.bytes.len() {
+            p.pos = after_escape
+            fail error_at(.UnexpectedEnd, after_escape, path, "unterminated escape")
+        }
+        let e = p.bytes[after_escape]
+        if e == 117 {
+            let hex_at = after_escape + 1
+            let first = parse_hex4_at(p.bytes, hex_at, path)?
+            let after_first = hex_at + 4
+            if first >= 55296 && first <= 56319 {
+                if after_first + 2 > p.bytes.len() {
+                    p.pos = after_first
+                    fail error_at(.UnexpectedEnd, after_first, path, "missing low surrogate")
+                }
+                if p.bytes[after_first] != 92 || p.bytes[after_first + 1] != 117 {
+                    p.pos = after_first
+                    fail error_at(.InvalidUnicode, after_first, path, "unpaired high surrogate")
+                }
+                let low_at = after_first + 2
+                let second = parse_hex4_at(p.bytes, low_at, path)?
+                if second < 56320 || second > 57343 {
+                    p.pos = low_at
+                    fail error_at(.InvalidUnicode, low_at, path, "invalid low surrogate")
+                }
+                let cp: u32 = 65536 + (first - 55296) * 1024 + (second - 56320)
+                out.push_scalar(cp)
+                continue(low_at + 4)
+            }
+            if first >= 56320 && first <= 57343 {
+                p.pos = hex_at
+                fail error_at(.InvalidUnicode, hex_at, path, "unpaired low surrogate")
+            }
+            out.push_scalar(first)
+            continue(after_first)
+        }
+        if e == 34 {
+            out.push_byte(34)
+            continue(after_escape + 1)
+        }
+        if e == 92 {
+            out.push_byte(92)
+            continue(after_escape + 1)
+        }
+        if e == 47 {
+            out.push_byte(47)
+            continue(after_escape + 1)
+        }
+        if e == 98 {
+            out.push_byte(8)
+            continue(after_escape + 1)
+        }
+        if e == 102 {
+            out.push_byte(12)
+            continue(after_escape + 1)
+        }
+        if e == 110 {
+            out.push_byte(10)
+            continue(after_escape + 1)
+        }
+        if e == 114 {
+            out.push_byte(13)
+            continue(after_escape + 1)
+        }
+        if e == 116 {
+            out.push_byte(9)
+            continue(after_escape + 1)
+        }
+        p.pos = esc_pos
+        fail error_at(.InvalidEscape, esc_pos, path, "invalid escape sequence")
+    }
+    out.into_str() catch {
+        std.Malformed { .. } => fail error_at(.InvalidUtf8, start_pos, path, "string is not valid UTF-8"),
+    }
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn bytes_match_at(bytes: [u8], at: u64, text: str) -> bool {
+    if at + text.len() > bytes.len() {
+        return false
+    }
+    for i in 0..text.len() {
+        if bytes[at + i] != text.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn expect_literal(mut p: Parser, lit: str, path: str) -> () fails { Error } {
+    if !bytes_match_at(p.bytes, p.pos, lit) {
+        fail error_at(.InvalidSyntax, p.pos, path, "invalid literal")
+    }
+    p.pos = p.pos + lit.len()
+    ()
+}
+
+priv fn parse_number(mut p: Parser, path: str) -> Value fails { Error } {
+    let start = p.pos
+    let len = p.bytes.len()
+    if p.pos < len && p.bytes[p.pos] == 45 {
+        p.pos = p.pos + 1
+    }
+    if p.pos >= len {
+        fail error_at(.InvalidNumber, start, path, "expected digits")
+    }
+    if p.bytes[p.pos] == 48 {
+        p.pos = p.pos + 1
+        if p.pos < len && is_digit(p.bytes[p.pos]) {
+            fail error_at(.InvalidNumber, p.pos, path, "leading zero is not allowed")
+        }
+    } else if p.bytes[p.pos] >= 49 && p.bytes[p.pos] <= 57 {
+        p.pos = p.pos + 1
+        loop (pos: u64 = p.pos) {
+            if pos < len && is_digit(p.bytes[pos]) {
+                continue(pos + 1)
+            }
+            p.pos = pos
+            break
+        }
+    } else {
+        fail error_at(.InvalidNumber, p.pos, path, "expected digit")
+    }
+    if p.pos < len && p.bytes[p.pos] == 46 {
+        p.pos = p.pos + 1
+        if p.pos >= len || !is_digit(p.bytes[p.pos]) {
+            fail error_at(.InvalidNumber, p.pos, path, "expected digit after decimal point")
+        }
+        loop (pos: u64 = p.pos + 1) {
+            if pos < len && is_digit(p.bytes[pos]) {
+                continue(pos + 1)
+            }
+            p.pos = pos
+            break
+        }
+    }
+    if p.pos < len && (p.bytes[p.pos] == 101 || p.bytes[p.pos] == 69) {
+        p.pos = p.pos + 1
+        if p.pos < len && (p.bytes[p.pos] == 43 || p.bytes[p.pos] == 45) {
+            p.pos = p.pos + 1
+        }
+        if p.pos >= len || !is_digit(p.bytes[p.pos]) {
+            fail error_at(.InvalidNumber, p.pos, path, "expected exponent digits")
+        }
+        loop (pos: u64 = p.pos + 1) {
+            if pos < len && is_digit(p.bytes[pos]) {
+                continue(pos + 1)
+            }
+            p.pos = pos
+            break
+        }
+    }
+    if p.pos < len {
+        let next = p.bytes[p.pos]
+        if is_digit(next) || (next >= 65 && next <= 90) || (next >= 97 && next <= 122) || next == 46 || next == 95 {
+            fail error_at(.InvalidNumber, p.pos, path, "invalid character after number")
+        }
+    }
+    let raw = std.text.from_utf8_slice(p.bytes[start..p.pos]) ?? ""
+    Value.Number(Number { raw: raw.clone() })
+}
+
+priv fn parse_array(mut p: Parser, path: str, depth: u64) -> Value fails { Error } {
+    if depth >= MAX_DEPTH {
+        fail error_at(.DepthExceeded, p.pos, path, "maximum nesting depth exceeded")
+    }
+    p.pos = p.pos + 1
+    skip_ws(mut p)
+    if p.pos >= p.bytes.len() {
+        fail error_at(.UnexpectedEnd, p.pos, path, "unterminated array")
+    }
+    if p.bytes[p.pos] == 93 {
+        p.pos = p.pos + 1
+        let empty: Vec<Value> = []
+        return Value.Array(empty)
+    }
+    let values: Vec<Value> = []
+    loop (index: u64 = 0) {
+        skip_ws(mut p)
+        let child_path = "${path}[${index}]"
+        let value = parse_value(mut p, child_path, depth + 1)?
+        values.push(value)
+        skip_ws(mut p)
+        if p.pos >= p.bytes.len() {
+            fail error_at(.UnexpectedEnd, p.pos, path, "unterminated array")
+        }
+        let sep = p.bytes[p.pos]
+        if sep == 93 {
+            p.pos = p.pos + 1
+            break
+        }
+        if sep == 44 {
+            p.pos = p.pos + 1
+            skip_ws(mut p)
+            if p.pos < p.bytes.len() && p.bytes[p.pos] == 93 {
+                fail error_at(.InvalidSyntax, p.pos, path, "trailing comma in array")
+            }
+            continue(index + 1)
+        }
+        fail error_at(.InvalidSyntax, p.pos, path, "expected ',' or ']'")
+    }
+    Value.Array(values)
+}
+
+priv fn parse_object(mut p: Parser, path: str, depth: u64) -> Value fails { Error } {
+    if depth >= MAX_DEPTH {
+        fail error_at(.DepthExceeded, p.pos, path, "maximum nesting depth exceeded")
+    }
+    p.pos = p.pos + 1
+    skip_ws(mut p)
+    if p.pos >= p.bytes.len() {
+        fail error_at(.UnexpectedEnd, p.pos, path, "unterminated object")
+    }
+    let obj = Object.new()
+    if p.bytes[p.pos] == 125 {
+        p.pos = p.pos + 1
+        return Value.Object(obj)
+    }
+    loop (step: u64 = 0) {
+        skip_ws(mut p)
+        if p.pos >= p.bytes.len() {
+            fail error_at(.UnexpectedEnd, p.pos, path, "unterminated object")
+        }
+        if p.bytes[p.pos] != 34 {
+            fail error_at(.InvalidSyntax, p.pos, path, "expected object key string")
+        }
+        let key = parse_string(mut p, path)?
+        skip_ws(mut p)
+        if p.pos >= p.bytes.len() || p.bytes[p.pos] != 58 {
+            fail error_at(.InvalidSyntax, p.pos, path, "expected ':' after object key")
+        }
+        p.pos = p.pos + 1
+        skip_ws(mut p)
+        let child_path = "${path}.${key}"
+        let value = parse_value(mut p, child_path, depth + 1)?
+        obj.push(key, value)
+        skip_ws(mut p)
+        if p.pos >= p.bytes.len() {
+            fail error_at(.UnexpectedEnd, p.pos, path, "unterminated object")
+        }
+        let sep = p.bytes[p.pos]
+        if sep == 125 {
+            p.pos = p.pos + 1
+            break
+        }
+        if sep == 44 {
+            p.pos = p.pos + 1
+            skip_ws(mut p)
+            if p.pos < p.bytes.len() && p.bytes[p.pos] == 125 {
+                fail error_at(.InvalidSyntax, p.pos, path, "trailing comma in object")
+            }
+            continue(step + 1)
+        }
+        fail error_at(.InvalidSyntax, p.pos, path, "expected ',' or '}'")
+    }
+    Value.Object(obj)
+}
+
+priv fn parse_value(mut p: Parser, path: str, depth: u64) -> Value fails { Error } {
+    skip_ws(mut p)
+    if p.pos >= p.bytes.len() {
+        fail error_at(.UnexpectedEnd, p.pos, path, "expected JSON value")
+    }
+    let b = p.bytes[p.pos]
+    if b == 123 {
+        return parse_object(mut p, path, depth)?
+    }
+    if b == 91 {
+        return parse_array(mut p, path, depth)?
+    }
+    if b == 34 {
+        let s = parse_string(mut p, path)?
+        return Value.String(s)
+    }
+    if b == 116 {
+        expect_literal(mut p, "true", path)?
+        return Value.Bool(true)
+    }
+    if b == 102 {
+        expect_literal(mut p, "false", path)?
+        return Value.Bool(false)
+    }
+    if b == 110 {
+        expect_literal(mut p, "null", path)?
+        return Value.Null
+    }
+    if b == 45 || is_digit(b) {
+        return parse_number(mut p, path)?
+    }
+    fail error_at(.InvalidSyntax, p.pos, path, "unexpected token")
+}
+
+priv fn parse_vec(bytes: Vec<u8>) -> Value fails { Error } {
+    let p = Parser { bytes: bytes.clone(), pos: 0 }
+    let value = parse_value(mut p, "$", 0)?
+    skip_ws(mut p)
+    if p.pos != p.bytes.len() {
+        fail error_at(.TrailingInput, p.pos, "$", "trailing bytes after root value")
+    }
+    value
+}
+
+pub fn parse(text: str) -> Value fails { Error } {
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() {
+        bytes.push(text.byte(i))
+    }
+    parse_vec(bytes)?
+}
+
+pub fn parse_bytes(bytes: [u8]) -> Value fails { Error } {
+    if !std.bytes.is_valid_utf8(bytes) {
+        fail error_at(.InvalidUtf8, 0, "$", "input is not valid UTF-8")
+    }
+    let copied: Vec<u8> = []
+    for i in 0..bytes.len() {
+        copied.push(bytes[i])
+    }
+    parse_vec(copied)?
+}
+
+priv fn write_string(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34)
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 34 {
+            out.push_str("\\\"")
+        } else if b == 92 {
+            out.push_str("\\\\")
+        } else if b == 8 {
+            out.push_str("\\b")
+        } else if b == 12 {
+            out.push_str("\\f")
+        } else if b == 10 {
+            out.push_str("\\n")
+        } else if b == 13 {
+            out.push_str("\\r")
+        } else if b == 9 {
+            out.push_str("\\t")
+        } else if b < 32 {
+            out.push_str("\\u00")
+            out.push_byte(hex_digit(b / 16))
+            out.push_byte(hex_digit(b % 16))
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.push_byte(34)
+}
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10 {
+        return v + 48
+    }
+    87 + v
+}
+
+priv fn write_value(mut out: std.bytes.Bytes, v: Value, depth: u64) {
+    match v {
+        Value.Null => out.push_str("null"),
+        Value.Bool(true) => out.push_str("true"),
+        Value.Bool(false) => out.push_str("false"),
+        Value.Number(n) => out.push_str(n.raw),
+        Value.String(s) => write_string(mut out, s),
+        Value.Array(xs) => {
+            out.push_byte(91)
+            for i in 0..xs.len() {
+                if i > 0 {
+                    out.push_byte(44)
+                }
+                write_value(mut out, xs[i], depth + 1)
+            }
+            out.push_byte(93)
+        },
+        Value.Object(o) => {
+            out.push_byte(123)
+            for i in 0..o.keys.len() {
+                if i > 0 {
+                    out.push_byte(44)
+                }
+                write_string(mut out, o.keys[i])
+                out.push_byte(58)
+                write_value(mut out, o.values[i], depth + 1)
+            }
+            out.push_byte(125)
+        },
+    }
+}
+
+pub fn stringify(v: Value) -> str {
+    let out = std.bytes.Bytes.new()
+    write_value(mut out, v, 0)
+    out.into_str_lossy()
+}
+
+pub fn to_json_string(v: Value) -> str {
+    stringify(v)
+}
+
+test "json parses and serializes nested values, escapes and surrogates" {
+    let input = "{\"name\":\"pi\",\"n\":42,\"ok\":true,\"none\":null,\"arr\":[1,-2,3.5e2,false,\"x\"],\"esc\":\"line\\nquote\\\"slash\\\\tab\\t\",\"unicode\":\"caf\\u00e9 \\ud83d\\ude00\"}"
+    let v = parse(input)?
+    let out = stringify(v)
+    let expected = "{\"name\":\"pi\",\"n\":42,\"ok\":true,\"none\":null,\"arr\":[1,-2,3.5e2,false,\"x\"],\"esc\":\"line\\nquote\\\"slash\\\\tab\\t\",\"unicode\":\"café 😀\"}"
+    assert out == expected
+    let again = parse(out)?
+    assert stringify(again) == expected
+    assert v.as_bool().is_none()
+    assert get_text(v, "name") == "pi"
+    let n = Value.get(v, "n") ?? Value.Null
+    assert (n.as_number_text() ?? "") == "42"
+    let unicode_value = Value.get(v, "unicode") ?? Value.Null
+    assert (unicode_value.as_str() ?? "") == "café 😀"
+    let arr_value = Value.get(v, "arr") ?? Value.Null
+    let arr: Vec<Value> = arr_value.as_array() ?? []
+    assert arr.len() == 5
+    assert (arr[2].as_number_text() ?? "") == "3.5e2"
+    assert (arr[3].as_bool() ?? true) == false
+}
+
+priv fn get_text(v: Value, key: str) -> str {
+    match Value.get(v, key) {
+        .Some(found) => match found.as_str() {
+            .Some(s) => s,
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+test "json malformed JSON is never accepted and returns structured errors" {
+    let cases = ["", " ", "{", "[", "{\"a\":}", "{\"a\" 1}", "[1,]", "[1,,2]", "{\"a\":1,}", "01", "1.", "1e", "+1", ".5", "1x", "\"unterminated", "\"\\u12\"", "\"\\uD800\"", "\"\\uDC00\"", "\"\\uD800\\u0041\"", "tru", "true false", "{\"a\":1}x", "\"raw\nnewline\"", "{\"a\":1]"]
+    let count: u64 = 0
+    for text in cases {
+        let outcome = try {
+            let value = parse(text)?
+            let _ = value
+            false
+        } catch {
+            Error { kind, offset, path, detail } => {
+                assert kind != ErrorKind.InvalidUtf8
+                let _ = offset
+                let _ = path
+                let _ = detail
+                true
+            },
+        }
+        assert outcome
+        count = count + 1
+    }
+    assert count == cases.len()
+    let e: u64 = try {
+        let _ = parse("{\"a\": tru}")?
+        0
+    } catch {
+        Error { kind, offset, path, detail } => {
+            let _ = offset
+            let _ = detail
+            assert kind == ErrorKind.InvalidSyntax
+            assert path == "$.a"
+            7
+        },
+    }
+    assert e == 7
+}
+
+test "json rejects invalid UTF-8 bytes and depth overflow without trapping" {
+    let bad: [u8] = [34, 255, 34]
+    let result = try {
+        let _ = parse_bytes(bad)?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.InvalidUtf8,
+    }
+    assert result
+    let ok_bytes: [u8] = [123, 34, 97, 34, 58, 49, 125]
+    let ok = parse_bytes(ok_bytes)?
+    assert stringify(ok) == "{\"a\":1}"
+    let opens: str = ""
+    let closes: str = ""
+    for _ in 0..80 {
+        opens = "${opens}["
+        closes = "${closes}]"
+    }
+    let nested = "${opens}${closes}"
+    let too_deep = try {
+        let _ = parse(nested)?
+        false
+    } catch {
+        Error { kind, offset, .. } => {
+            let _ = offset
+            kind == ErrorKind.DepthExceeded
+        },
+    }
+    assert too_deep
+}
+
+test "json dynamic roundtrip rejects forbidden shortcut with real parsing" {
+    let dup = parse("{\"a\":1,\"a\":2,\"b\":[true,null]}")?
+    let obj_value = dup.as_object() ?? Object.new()
+    let obj = obj_value
+    assert obj.len() == 3
+    assert obj.keys[0] == "a"
+    assert obj.keys[1] == "a"
+    assert obj.keys[2] == "b"
+    assert stringify(dup) == "{\"a\":1,\"a\":2,\"b\":[true,null]}"
+    let first = Value.get(dup, "a") ?? Value.Null
+    assert (first.as_number_text() ?? "") == "1"
+    let n: u64 = 0
+    loop (n: u64 = 0) {
+        if n >= 12 {
+            break
+        }
+        let dynamic = "{\"n\":${n},\"flag\":${n % 2 == 0},\"text\":\"v-${n}\"}"
+        let parsed = parse(dynamic)?
+        assert stringify(parsed) == dynamic
+        let n_value = Value.get(parsed, "n") ?? Value.Null
+        assert (n_value.as_number_text() ?? "") == "${n}"
+        continue(n + 1)
+    }
+    let _ = n
+    let spaced = parse(" \n\t [ 1 , 2 , { \"k\" : \"v\" } ] \r\n")?
+    assert stringify(spaced) == "[1,2,{\"k\":\"v\"}]"
+}

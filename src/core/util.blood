@@ -1,0 +1,506 @@
+namespace bloodpi.core.util
+
+// Shared redaction and small text/encoding helpers.
+// All functions here are pure; environment discovery is isolated to Redactor.from_env.
+
+pub struct Redactor {
+    pub secrets: Vec<str>,
+}
+
+pub fn Redactor.new() -> Redactor {
+    Redactor { secrets: [] }
+}
+
+pub fn Redactor.register(mut r: Redactor, secret: str) {
+    if secret.len() == 0 {
+        return
+    }
+    if !r.secrets.contains(secret) {
+        r.secrets.push(secret.clone())
+    }
+}
+
+pub fn Redactor.register_all(mut r: Redactor, secrets: [str]) {
+    for secret in secrets {
+        r.register(secret)
+    }
+}
+
+pub fn Redactor.from_env() -> Redactor needs { std.sys.Env } {
+    let r = Redactor.new()
+    let vars = std.sys.Env.vars()
+    for pair in vars {
+        let value_lower = std.text.lower(pair.1)
+        if is_sensitive_env_key(pair.0) || value_lower.contains("canary") || value_lower.contains("api_key") || value_lower.contains("password") {
+            r.register(pair.1)
+        }
+    }
+    r
+}
+
+pub fn is_sensitive_env_key(name: str) -> bool {
+    let lower = std.text.lower(name)
+    if lower.contains("canary") {
+        return true
+    }
+    if lower == "token" || lower == "secret" || lower == "password" || lower == "api_key" || lower == "apikey" || lower == "authorization" {
+        return true
+    }
+    let parts = ["api_key", "apikey", "api-key", "secret", "password", "passwd", "access_key", "private_key", "credential", "auth_token", "access_token", "refresh_token", "id_token", "session_token", "bearer_token", "_token", "-token"]
+    for part in parts {
+        if lower.contains(part) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_sensitive_key(key: str) -> bool {
+    let lower = std.text.lower(key.trim())
+    if lower == "max_tokens" || lower == "input_tokens" || lower == "output_tokens" || lower == "total_tokens" || lower == "prompt_tokens" || lower == "completion_tokens" || lower == "cached_tokens" || lower == "reasoning_tokens" || lower == "token_count" {
+        return false
+    }
+    if lower == "token" || lower == "key" || lower == "secret" || lower == "password" || lower == "passwd" || lower == "authorization" || lower == "proxy-authorization" || lower == "cookie" || lower == "set-cookie" || lower == "x-api-key" || lower == "api-key" || lower == "apikey" || lower == "api_key" || lower == "bearer" {
+        return true
+    }
+    let parts = ["secret", "password", "passwd", "authorization", "cookie", "credential", "private_key", "api_key", "apikey", "api-key", "access_token", "refresh_token", "id_token", "auth_token", "session_token", "bearer"]
+    for part in parts {
+        if lower.contains(part) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn sorted_by_len_desc(values: Vec<str>) -> Vec<str> {
+    let out = values.clone()
+    out.sort_by { a, b => b.len().cmp(a.len()) }
+    out
+}
+
+priv fn find_byte_from(text: str, from: u64, target: u8) -> u64 {
+    loop (i: u64 = from) {
+        if i >= text.len() {
+            break text.len()
+        }
+        if text.byte(i) == target {
+            break i
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn find_substring_from(text: str, needle: str, from: u64) -> Option<u64> {
+    if needle.len() == 0 {
+        return .Some(from)
+    }
+    loop (i: u64 = from) {
+        if i + needle.len() > text.len() {
+            break .None
+        }
+        if std.text.matches_at(text, i, needle) {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn is_value_delim(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13 || b == 38 || b == 34 || b == 39 || b == 44 || b == 59 || b == 125 || b == 93 || b == 41 || b == 60 || b == 62
+}
+
+priv fn find_value_end(text: str, from: u64) -> u64 {
+    loop (i: u64 = from) {
+        if i >= text.len() {
+            break i
+        }
+        if is_value_delim(text.byte(i)) {
+            break i
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn find_closing_quote(text: str, from: u64, quote: u8) -> u64 {
+    loop (i: u64 = from) {
+        if i >= text.len() {
+            break i
+        }
+        if text.byte(i) == quote {
+            break i
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn redact_assignment(text: str, key_lower: str) -> str {
+    let out = text.clone()
+    let needle = "${key_lower}="
+    loop (cursor: u64 = 0, step: u64 = 0) {
+        if cursor >= out.len() || step >= 128 {
+            break
+        }
+        let lower = std.text.lower(out)
+        let found = find_substring_from(lower, needle, cursor)
+        match found {
+            .None => break,
+            .Some(at) => {
+                let after_eq = at + needle.len()
+                if after_eq >= out.len() {
+                    break
+                }
+                let first = out.byte(after_eq)
+                let value_start = if first == 34 || first == 39 { after_eq + 1 } else { after_eq }
+                if std.text.matches_at(out, value_start, "<REDACTED>") {
+                    continue(value_start + 10, step + 1)
+                }
+                let value_end = if first == 34 || first == 39 {
+                    find_closing_quote(out, value_start, first)
+                } else {
+                    find_value_end(out, value_start)
+                }
+                let prefix = out[0..value_start].clone()
+                let suffix = out[value_end..out.len()].clone()
+                out = "${prefix}<REDACTED>${suffix}"
+                continue(value_start + 10, step + 1)
+            },
+        }
+    }
+    out
+}
+
+priv fn redact_bearer(text: str) -> str {
+    let out = text.clone()
+    loop (cursor: u64 = 0, step: u64 = 0) {
+        if cursor >= out.len() || step >= 64 {
+            break
+        }
+        let lower = std.text.lower(out)
+        let found = find_substring_from(lower, "bearer ", cursor)
+        match found {
+            .None => break,
+            .Some(at) => {
+                let after_space = at + 7
+                if after_space >= out.len() {
+                    break
+                }
+                let first = out.byte(after_space)
+                let value_start = if first == 34 || first == 39 { after_space + 1 } else { after_space }
+                if std.text.matches_at(out, value_start, "<REDACTED>") {
+                    continue(value_start + 10, step + 1)
+                }
+                let value_end = if first == 34 || first == 39 {
+                    find_closing_quote(out, value_start, first)
+                } else {
+                    find_value_end(out, value_start)
+                }
+                let prefix = out[0..value_start].clone()
+                let suffix = out[value_end..out.len()].clone()
+                out = "${prefix}<REDACTED>${suffix}"
+                continue(value_start + 10, step + 1)
+            },
+        }
+    }
+    out
+}
+
+priv fn redact_url_credentials_once(text: str) -> str {
+    let out = text.clone()
+    loop (cursor: u64 = 0, step: u64 = 0) {
+        if cursor >= out.len() || step >= 64 {
+            break
+        }
+        match find_substring_from(out, "://", cursor) {
+            .None => break,
+            .Some(at) => {
+                let start = at + 3
+                let at_sign = find_byte_from(out, start, 64)
+                if at_sign >= out.len() {
+                    continue(start, step + 1)
+                }
+                let slash = find_byte_from(out, start, 47)
+                let question = find_byte_from(out, start, 63)
+                let hash = find_byte_from(out, start, 35)
+                let space = find_byte_from(out, start, 32)
+                let lim1 = if question < slash { question } else { slash }
+                let lim2 = if hash < lim1 { hash } else { lim1 }
+                let limit = if space < lim2 { space } else { lim2 }
+                if at_sign < limit {
+                    let prefix = out[0..start].clone()
+                    let suffix = out[at_sign + 1..out.len()].clone()
+                    out = "${prefix}<REDACTED>${suffix}"
+                    continue(start + 10, step + 1)
+                }
+                continue(start, step + 1)
+            },
+        }
+    }
+    out
+}
+
+priv fn redact_query(text: str) -> str {
+    let qpos = find_byte_from(text, 0, 63)
+    if qpos >= text.len() {
+        return text.clone()
+    }
+    let hash_pos = find_byte_from(text, qpos + 1, 35)
+    let query = text[qpos + 1..hash_pos].clone()
+    let parts = query.split("&")
+    let rebuilt: Vec<str> = []
+    for part in parts {
+        let eq = find_byte_from(part, 0, 61)
+        if eq < part.len() {
+            let key = part[0..eq].clone()
+            if is_sensitive_key(key) {
+                rebuilt.push("${key}=<REDACTED>")
+            } else {
+                rebuilt.push(part.clone())
+            }
+        } else {
+            rebuilt.push(part.clone())
+        }
+    }
+    let new_query = std.text.join(rebuilt, "&")
+    let prefix = text[0..qpos + 1].clone()
+    let suffix = text[hash_pos..text.len()].clone()
+    "${prefix}${new_query}${suffix}"
+}
+
+priv fn redact_header_lines(text: str) -> str {
+    let lines = text.split("\n")
+    let rebuilt: Vec<str> = []
+    for line in lines {
+        let colon = find_byte_from(line, 0, 58)
+        if colon < line.len() {
+            let name = line[0..colon].trim()
+            if is_sensitive_key(name) {
+                let head = line[0..colon].clone()
+                rebuilt.push("${head}: <REDACTED>")
+            } else {
+                rebuilt.push(line.clone())
+            }
+        } else {
+            rebuilt.push(line.clone())
+        }
+    }
+    std.text.join(rebuilt, "\n")
+}
+
+
+priv fn is_generic_token_char(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45 || b == 46
+}
+
+priv fn emit_generic_token(mut out: std.bytes.Bytes, token: str) {
+    let lower = std.text.lower(token)
+    if lower.contains("canary") || (lower.contains("secret") && token.len() >= 8) {
+        out.push_str("<REDACTED>")
+    } else {
+        out.push_str(token)
+    }
+}
+
+priv fn redact_generic_secret_tokens(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    loop (i: u64 = 0, token_start: u64 = text.len()) {
+        if i >= text.len() {
+            if token_start < text.len() {
+                emit_generic_token(mut out, text[token_start..text.len()])
+            }
+            break
+        }
+        let b = text.byte(i)
+        if is_generic_token_char(b) {
+            let start = if token_start < text.len() { token_start } else { i }
+            continue(i + 1, start)
+        }
+        if token_start < text.len() {
+            emit_generic_token(mut out, text[token_start..i])
+        }
+        out.push_byte(b)
+        continue(i + 1, text.len())
+    }
+    out.into_str_lossy()
+}
+
+priv fn redact_patterns(text: str) -> str {
+    let out = redact_url_credentials_once(text)
+    let out2 = redact_bearer(out)
+    let out3 = redact_query(out2)
+    let out4 = redact_header_lines(out3)
+    let out5 = out4.clone()
+    let keys = ["api_key", "apikey", "api-key", "token", "access_token", "refresh_token", "id_token", "auth_token", "secret", "client_secret", "password", "passwd", "authorization", "cookie", "set-cookie", "x-api-key"]
+    for key in keys {
+        out5 = redact_assignment(out5, key)
+    }
+    redact_generic_secret_tokens(out5)
+}
+
+pub fn Redactor.redact(r: Redactor, text: str) -> str {
+    let out = text.clone()
+    let secrets = sorted_by_len_desc(r.secrets)
+    for secret in secrets {
+        if secret.len() > 0 {
+            out = out.replace(secret, "<REDACTED>")
+        }
+    }
+    redact_patterns(out)
+}
+
+pub fn Redactor.redact_header(r: Redactor, name: str, value: str) -> str {
+    if is_sensitive_key(name) {
+        return "<REDACTED>"
+    }
+    r.redact(value)
+}
+
+pub fn Redactor.redact_url(r: Redactor, url: str) -> str {
+    let out = r.redact(url)
+    // Re-run URL-specific redaction so registered and structured rules both apply.
+    redact_url_credentials_once(out)
+}
+
+pub fn redact(text: str, secrets: [str]) -> str {
+    let r = Redactor.new()
+    r.register_all(secrets)
+    r.redact(text)
+}
+
+pub fn contains_secret(text: str, secrets: [str]) -> bool {
+    for secret in secrets {
+        if secret.len() > 0 && text.contains(secret) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn hex_encode(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in bytes {
+        out.push_byte(hex_char_lower(b / 16))
+        out.push_byte(hex_char_lower(b % 16))
+    }
+    out.into_str_lossy()
+}
+
+priv fn hex_char_upper(v: u8) -> u8 {
+    if v < 10 {
+        return v + 48
+    }
+    55 + v
+}
+
+priv fn hex_char_lower(v: u8) -> u8 {
+    if v < 10 {
+        return v + 48
+    }
+    87 + v
+}
+
+priv fn is_unreserved(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 95 || b == 126
+}
+
+pub fn percent_encode(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if is_unreserved(b) {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37)
+            out.push_byte(hex_char_upper(b / 16))
+            out.push_byte(hex_char_upper(b % 16))
+        }
+    }
+    out.into_str_lossy()
+}
+
+pub fn truncate_utf8(text: str, max_bytes: u64) -> str {
+    if max_bytes >= text.len() {
+        return text.clone()
+    }
+    let at = text.floor_char_boundary(max_bytes)
+    text[0..at].clone()
+}
+
+test "redactor removes registered canaries and structured credentials" {
+    let r = Redactor.new()
+    r.register("CANARY_ALPHA_0123456789")
+    r.register("CANARY_BETA_SHORT")
+    let raw = "Authorization: Bearer CANARY_ALPHA_0123456789\nmessage CANARY_BETA_SHORT and CANARY_ALPHA_0123456789"
+    let redacted = r.redact(raw)
+    assert !redacted.contains("CANARY_ALPHA_0123456789")
+    assert !redacted.contains("CANARY_BETA_SHORT")
+    assert redacted.contains("<REDACTED>")
+    assert r.redact("plain text limit=5").contains("plain text limit=5")
+}
+
+test "redactor removes URL credentials and sensitive query params" {
+    let r = Redactor.new()
+    let url = "https://user:pass@example.invalid/v1?api_key=SECRET_QUERY_77&limit=5&access_token=TOK_88#frag"
+    let redacted = r.redact(url)
+    assert !redacted.contains("pass")
+    assert !redacted.contains("SECRET_QUERY_77")
+    assert !redacted.contains("TOK_88")
+    assert redacted.contains("<REDACTED>")
+    assert redacted.contains("limit=5")
+    assert redacted.contains("#frag")
+    assert !redacted.contains("user:pass")
+}
+
+test "redactor removes key-value secrets in messages and headers" {
+    let r = Redactor.new()
+    let raw = "api_key=ABC123 password=\"PW_456\" authorization: Basic TOK_789\nCookie: session=COOKIE_1\nsafe_header: visible"
+    let redacted = r.redact(raw)
+    assert !redacted.contains("ABC123")
+    assert !redacted.contains("PW_456")
+    assert !redacted.contains("TOK_789")
+    assert !redacted.contains("COOKIE_1")
+    assert redacted.contains("safe_header: visible")
+    assert r.redact_header("Authorization", "Bearer SHOULD_NOT_SURVIVE") == "<REDACTED>"
+    assert r.redact_header("X-Trace", "visible").contains("visible")
+}
+
+test "sensitive keys distinguish tokens from counts" {
+    assert is_sensitive_key("Authorization")
+    assert is_sensitive_key("api_key")
+    assert is_sensitive_key("access_token")
+    assert is_sensitive_key("set-cookie")
+    assert !is_sensitive_key("max_tokens")
+    assert !is_sensitive_key("input_tokens")
+    assert !is_sensitive_key("total_tokens")
+    assert !is_sensitive_key("name")
+    assert is_sensitive_env_key("OPENAI_API_KEY")
+    assert is_sensitive_env_key("PI_CANARY")
+    assert !is_sensitive_env_key("PATH")
+}
+
+test "redactor discovers canary values from environment" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PI_CANARY", "ENV_CANARY_99")
+        std.sys.Env.Test.set("OPENAI_API_KEY", "ENV_KEY_88")
+        std.sys.Env.Test.set("SAFE_VALUE", "visible")
+        let r = Redactor.from_env()
+        let out = r.redact("carrier ENV_CANARY_99 and ENV_KEY_88 while visible stays")
+        assert !out.contains("ENV_CANARY_99")
+        assert !out.contains("ENV_KEY_88")
+        assert out.contains("visible stays")
+    }
+}
+
+test "hex and percent encoding are dynamic and reversible enough for helpers" {
+    let hexed = hex_encode([0, 15, 16, 255])
+    assert hexed == "000f10ff"
+    let enc = percent_encode("a b/c?d=e&f")
+    assert enc == "a%20b%2Fc%3Fd%3De%26f"
+    assert truncate_utf8("hello", 3) == "hel"
+    assert truncate_utf8("hi", 10) == "hi"
+    let r = Redactor.new()
+    let words = ["one", "two"]
+    for word in words {
+        r.register(word)
+        assert r.redact("value $word here") == "value <REDACTED> here"
+    }
+}

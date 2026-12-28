@@ -2,13 +2,13 @@
 id: "07"
 title: "Implement Blood runtime primitives: JSON, filesystem, process and redacted logging"
 priority: P0
-status: pending
+status: done
 depends_on: ["G06"]
 gate_out: G07
 tz: ["§3 FR-17; §4 NFR-02, NFR-06, NFR-08"]
 scenarios: ["scenarios/07-runtime-primitives.feature"]
 contracts: ["docs/contracts/cli.md", "docs/contracts/security.md"]
-files: ["src/core/json.blood", "src/core/fs.blood", "src/core/process.blood", "src/core/log.blood", "src/core/util.blood"]
+files: ["src/core/json.blood", "src/core/fs.blood", "src/core/process.blood", "src/core/log.blood", "src/core/util.blood", "blood-lint.json"]
 ---
 
 # 07 — Implement Blood runtime primitives: JSON, filesystem, process and redacted logging
@@ -37,4 +37,4 @@ Gate G07 opens when every scenario in `scenarios/07-runtime-primitives.feature` 
 
 ## Verification evidence
 
-Pending (task not started).
+- rm -rf .blood build && scripts/ci.sh && rm -rf .blood build && scripts/ci.sh && python3 scripts/todo.py validate | P0 WAVE-EXIT PASS twice on clean states: 18 checks passed (build-dev, build-release, blood-check, blood-lint, blood-test, mvp0-demo, oracle-verify, oracle-selftest, corpus-verify, judge-selftest, judge-reference, bench-validate, bench-selftest, contracts-check, contracts-review, contracts-tests, parity-tests, todo-validate); blood-check ok; blood-lint 0 findings; blood-test 23/23 passed (JSON parse/stringify with malformed JSON, invalid UTF-8, depth overflow, duplicate keys and dynamic roundtrips; fs hostile paths, traversal confinement and MemFs bounded read/write/list/remove; process stdout/stderr/nonzero exit, options rejection, timeout, truncation and dynamic children; redacted JSON logs covering env/args/output/errors, headers, auth URLs, query params, assignments and planted canaries); deterministic report build/p0/ci-report.json sha256 37640a7d6380a38d81ae8d335455cf47701f61326238441371edbcaf7d9d0e4d identical on both clean passes; planted bad paths exit 2: malformed JSON accepted -> blood-test naming malformed JSON never accepted; hardcoded fs/process output -> forbidden shortcut detected: blood-test; canary leak -> blood-test naming leaked canary; validate OK | Linux Nix Blood 0.0.25 offline toolchain; runtime modules src/core/json.blood, src/core/fs.blood, src/core/process.blood, src/core/log.blood, src/core/util.blood are library primitives not yet wired into scaffold main, so blood-lint.json allow list carries unwired_export until later tasks consume them; tests use local /bin/sh children, MemFs and offline checks only; timeout test kills a child after 20ms; no network used
