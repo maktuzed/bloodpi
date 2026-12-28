@@ -1,0 +1,587 @@
+namespace bloodpi.tests.session.session_tests
+
+// Task 09 session-store tests: golden format, appends, migration, tree/labels,
+// context projection, durability, fork/branched sessions and shortcut gate.
+// Golden session fixtures are checked against reference pi 1.12.0 behavior.
+
+priv struct TestError {
+    message: str,
+}
+
+priv fn fixture(name: str) -> str needs { std.sys.Fs } fails { TestError } {
+    let path = "tests/session/golden/${name}"
+    try {
+        bloodpi.core.fs.read_text(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "read ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn json_value(text: str) -> bloodpi.core.json.Value fails { TestError } {
+    try {
+        bloodpi.core.json.parse(text)?
+    } catch {
+        bloodpi.core.json.Error { .. } => fail TestError { message: "invalid test JSON" },
+    }
+}
+
+priv fn reset_dir(path: str) -> () needs { std.sys.Fs } fails { TestError } {
+    let present = try {
+        bloodpi.core.fs.exists(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "stat ${failed_path}: ${detail}" },
+    }
+    if present {
+        try {
+            bloodpi.core.fs.remove_tree(path)?
+        } catch {
+            bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "remove ${failed_path}: ${detail}" },
+        }
+    }
+    try {
+        bloodpi.core.fs.make_dir_all(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "mkdir ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn write_text_file(path: str, text: str) -> () needs { std.sys.Fs } fails { TestError } {
+    try {
+        bloodpi.core.fs.write_text(path, text)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "write ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { TestError } {
+    try {
+        bloodpi.core.fs.read_text(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "read ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let found = try {
+        bloodpi.core.fs.exists(path)?
+    } catch {
+        bloodpi.core.fs.Error { .. } => false,
+    }
+    found
+}
+
+priv fn list_names(path: str) -> Vec<str> needs { std.sys.Fs } fails { TestError } {
+    try {
+        bloodpi.core.fs.list_dir(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "list ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn run_command(program: str, args: [str]) -> bloodpi.core.process.Capture needs { std.sys.Process, std.sys.Env } fails { TestError } {
+    try {
+        bloodpi.core.process.run(program, args, bloodpi.core.process.Options.new())?
+    } catch {
+        bloodpi.core.process.Error { detail, .. } => fail TestError { message: detail.clone() },
+    }
+}
+
+priv struct LoadOutcome {
+    ok: bool,
+    kind: bloodpi.core.session.ErrorKind,
+    message: str,
+}
+
+priv fn load_capture(path: str) -> LoadOutcome needs { std.sys.Fs } {
+    try {
+        let _session = bloodpi.core.session.load(path)?
+        LoadOutcome { ok: true, kind: bloodpi.core.session.ErrorKind.InvalidId, message: "" }
+    } catch {
+        bloodpi.core.session.Error { kind, detail } => LoadOutcome { ok: false, kind: kind, message: detail.clone() },
+    }
+}
+
+priv fn text_field(value: bloodpi.core.json.Value, key: str) -> str {
+    match value.get(key) {
+        .Some(found) => found.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn number_field(value: bloodpi.core.json.Value, key: str) -> str {
+    match value.get(key) {
+        .Some(found) => found.as_number_text() ?? "",
+        .None => "",
+    }
+}
+
+priv fn text_after_first_newline(text: str) -> str {
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 10 {
+            return text[i + 1..text.len()].clone()
+        }
+        i = i + 1
+    }
+    ""
+}
+
+priv fn entry_ids(entries: Vec<bloodpi.core.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..entries.len() {
+        out.push(text_field(entries[i], "id"))
+    }
+    out
+}
+
+test "session golden round-trip rejects forbidden shortcut normalization" {
+    provide { std.sys.Host } {
+        let text = fixture("full_session.jsonl")?
+        let session = bloodpi.core.session.Session.parse(text)?
+        assert bloodpi.core.session.serialize(session) == text
+        assert bloodpi.core.session.Session.entry_count(session) == 15u64
+        assert bloodpi.core.session.Session.get_id(session) == "sess-full"
+        assert bloodpi.core.session.Session.get_cwd(session) == "/work/project"
+        assert bloodpi.core.session.Session.get_leaf_id(session) == .Some("a1000015")
+        assert bloodpi.core.session.Session.get_label(session, "a1000005") == .Some("checkpoint-2")
+        assert bloodpi.core.session.Session.get_label_timestamp(session, "a1000005") == .Some("2025-01-02T03:04:05.692Z")
+        assert bloodpi.core.session.Session.get_label(session, "a1000001") == .None
+        assert bloodpi.core.session.Session.get_session_name(session) == .Some("Renamed")
+        let normal = bloodpi.core.session.load("tests/session/golden/full_session.jsonl")?
+        assert bloodpi.core.session.serialize(normal) == text
+        let entries = bloodpi.core.session.Session.entries(normal)
+        assert entries.len() == 15u64
+        assert bloodpi.core.json.stringify(entries[7]) == "{\"type\":\"custom\",\"customType\":\"state\",\"data\":{\"flag\":true},\"id\":\"a1000008\",\"parentId\":\"a1000007\",\"timestamp\":\"2025-01-02T03:04:05.686Z\"}"
+        assert bloodpi.core.json.stringify(entries[9]) == "{\"type\":\"compaction\",\"id\":\"a1000010\",\"parentId\":\"a1000009\",\"timestamp\":\"2025-01-02T03:04:05.688Z\",\"summary\":\"Compacted\",\"firstKeptEntryId\":\"a1000006\",\"tokensBefore\":1234,\"details\":{\"artifact\":1},\"usage\":{\"input\":5,\"output\":6,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":11,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"fromHook\":false,\"systemMessage\":{\"role\":\"system\",\"content\":\"sys\",\"timestamp\":1735787045688}}"
+    }
+}
+
+test "session appends match golden bytes and atomic reload" {
+    provide { std.sys.Host } {
+        let session = bloodpi.core.session.Session.create("/work/pi", "sess-append", "2025-02-03T04:05:06.007Z", .None)?
+        bloodpi.core.session.Session.set_clock(mut session, "2025-02-03T04:05:06.100Z", "append-seed")
+        let model_id = bloodpi.core.session.append_model_change(mut session, "mock", "mock-chat")?
+        let thinking_id = bloodpi.core.session.append_thinking_level_change(mut session, "high")?
+        let user_message = json_value("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}")?
+        let user_id = bloodpi.core.session.append_message(mut session, user_message)?
+        let assistant_message = json_value("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}")?
+        let assistant_id = bloodpi.core.session.append_message(mut session, assistant_message)?
+        let usage = json_value("{\"input\":3,\"output\":2,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":5}")?
+        let usage_id = bloodpi.core.session.append_usage(mut session, "turn", "mock", "mock-chat", usage, .Some("turn note"))?
+        let data = json_value("{\"count\":1}")?
+        let custom_id = bloodpi.core.session.append_custom_entry(mut session, "ext", .Some(data))?
+        let info_id = bloodpi.core.session.append_session_info(mut session, "  line1\r\nline2  ")?
+        let visible = json_value("\"visible\"")?
+        let details = json_value("{\"k\":1}")?
+        let custom_message_id = bloodpi.core.session.append_custom_message(mut session, "note", visible, true, .Some(details))?
+        let label_id = bloodpi.core.session.append_label(mut session, user_id, .Some("mark"))?
+        let compact_details = json_value("{\"d\":true}")?
+        let compaction_id = bloodpi.core.session.append_compaction(mut session, "summary text", .Some(user_id.clone()), 42u64, .Some(compact_details), .Some(false), .None, .None)?
+        let replacement = json_value("{\"content\":[{\"type\":\"text\",\"text\":\"edited hello\"}]}")?
+        let edit_id = bloodpi.core.session.append_context_edit(mut session, user_id, replacement)?
+        let branch_id = bloodpi.core.session.branch_with_summary(mut session, .Some(thinking_id.clone()), "branch summary", .None, .None, .Some(true))?
+        let branch_user = json_value("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"on branch\"}]}")?
+        let branch_user_id = bloodpi.core.session.append_message(mut session, branch_user)?
+        assert model_id == "34ecfb7f"
+        assert thinking_id == "34ecfa7f"
+        assert assistant_id == "34ecfc7f"
+        assert usage_id == "34ecff7f"
+        assert custom_id == "34ecfe7f"
+        assert info_id == "34ed017f"
+        assert custom_message_id == "34ed007f"
+        assert label_id == "34ed037f"
+        assert compaction_id == "34ed027f"
+        assert edit_id == "9ace76c2"
+        assert branch_id == "9ace77c2"
+        assert branch_user_id == "9ace78c2"
+        let expected = fixture("append_expected.jsonl")?
+        assert bloodpi.core.session.serialize(session) == expected
+        let dir = ".blood/session-tests/append"
+        reset_dir(dir)?
+        let path = "${dir}/append.jsonl"
+        bloodpi.core.session.Session.save(mut session, path)?
+        assert read_text_file(path)? == expected
+        let loaded = bloodpi.core.session.load(path)?
+        assert bloodpi.core.session.serialize(loaded) == expected
+        assert bloodpi.core.session.Session.get_leaf_id(loaded) == .Some(branch_user_id)
+        assert bloodpi.core.session.Session.get_session_name(loaded) == .Some("line1 line2")
+    }
+}
+
+test "session labels branch tree and errors match reference rules" {
+    provide { std.sys.Host } {
+        let session = bloodpi.core.session.Session.parse(fixture("tree_session.jsonl")?)?
+        let tree_text = bloodpi.core.json.stringify(bloodpi.core.session.tree_json(session))
+        assert tree_text == fixture("tree_expected.json")?
+        assert bloodpi.core.session.Session.get_label(session, "t0000002") == .Some("good")
+        assert bloodpi.core.session.Session.get_label_timestamp(session, "t0000002") == .Some("2025-01-01T00:00:04.000Z")
+        assert bloodpi.core.session.Session.get_label(session, "t0000006") == .None
+        assert bloodpi.core.session.Session.get_label_timestamp(session, "t0000006") == .None
+        let children = bloodpi.core.session.Session.get_children(session, .Some("t0000002"))
+        assert children.len() == 2u64
+        let child_ids = entry_ids(children)
+        assert child_ids[0] == "t0000003"
+        assert child_ids[1] == "t0000006"
+        assert bloodpi.core.session.Session.branch_ids(session, .None).len() == 1u64
+        assert bloodpi.core.session.Session.branch_ids(session, .None)[0] == "t0000009"
+        bloodpi.core.session.Session.branch_to(mut session, "t0000005")?
+        let path_rows = bloodpi.core.session.Session.branch(session, .None)
+        assert path_rows.len() == 5u64
+        let path_ids = entry_ids(path_rows)
+        assert path_ids[0] == "t0000001"
+        assert path_ids[4] == "t0000005"
+        bloodpi.core.session.Session.branch_to(mut session, "t0000002")?
+        bloodpi.core.session.Session.set_clock(mut session, "2025-07-07T00:00:00.000Z", "labels-seed")
+        let missing_label = try {
+            let _ignored = bloodpi.core.session.append_label(mut session, "missing", .Some("x"))?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert missing_label.message == "entry-not-found:Entry missing not found"
+        let before_count = bloodpi.core.session.Session.entry_count(session)
+        let _label_clear = bloodpi.core.session.append_label(mut session, "t0000002", .None)?
+        assert bloodpi.core.session.Session.get_label(session, "t0000002") == .None
+        let after_clear = bloodpi.core.session.Session.entries(session)
+        let last_clear = after_clear[after_clear.len() - 1]
+        match bloodpi.core.json.Value.get(last_clear, "label") {
+            .Some(_) => assert false,
+            .None => (),
+        }
+        let _empty_label = bloodpi.core.session.append_label(mut session, "t0000002", .Some(""))?
+        assert bloodpi.core.session.Session.get_label(session, "t0000002") == .None
+        let after_empty = bloodpi.core.session.Session.entries(session)
+        let last_empty = after_empty[after_empty.len() - 1]
+        assert text_field(last_empty, "label") == ""
+        let _restored = bloodpi.core.session.append_label(mut session, "t0000002", .Some("restored"))?
+        assert bloodpi.core.session.Session.get_label(session, "t0000002") == .Some("restored")
+        assert bloodpi.core.session.Session.entry_count(session) == before_count + 3u64
+        bloodpi.core.session.Session.branch_to(mut session, "t0000005")?
+        let bad_replacement = json_value("{\"content\":42}")?
+        let invalid_edit = try {
+            let _ignored = bloodpi.core.session.append_context_edit(mut session, "t0000002", bad_replacement)?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert invalid_edit.message == "invalid-context-replacement:Context edit replacement must be null or contain string/array content"
+        let good_replacement = json_value("{\"content\":\"ok\"}")?
+        let not_editable = try {
+            let _ignored = bloodpi.core.session.append_context_edit(mut session, "t0000004", good_replacement)?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert not_editable.message == "entry-not-editable:Entry t0000004 does not contribute editable model content"
+        bloodpi.core.session.Session.branch_to(mut session, "t0000006")?
+        let not_on_branch = try {
+            let _ignored = bloodpi.core.session.append_context_edit(mut session, "t0000005", good_replacement)?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert not_on_branch.message == "entry-not-on-branch:Entry t0000005 is not on the active branch"
+        let missing_target = try {
+            let _ignored = bloodpi.core.session.append_context_edit(mut session, "missing", good_replacement)?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert missing_target.message == "entry-not-found:Entry missing not found"
+        let missing_branch = try {
+            let _ignored = bloodpi.core.session.branch_with_summary(mut session, .Some("missing"), "summary", .None, .None, .None)?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert missing_branch.message == "entry-not-found:Entry missing not found"
+        let bad_branch = try {
+            bloodpi.core.session.Session.branch_to(mut session, "missing")?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert bad_branch.message == "entry-not-found:Entry missing not found"
+        bloodpi.core.session.Session.reset_leaf(mut session)
+        assert bloodpi.core.session.Session.get_leaf_id(session) == .None
+        assert bloodpi.core.session.Session.branch_ids(session, .None).len() == 0u64
+    }
+}
+
+test "session context projection and compaction context match oracle" {
+    provide { std.sys.Host } {
+        let session = bloodpi.core.session.Session.parse(fixture("context_session.jsonl")?)?
+        let projection = bloodpi.core.session.Session.projection(session, .None)
+        assert bloodpi.core.json.stringify(bloodpi.core.session.projection_json(projection)) == fixture("context_projection_expected.json")?
+        let context = bloodpi.core.session.Session.context(session, .None)
+        assert bloodpi.core.json.stringify(bloodpi.core.session.context_json(context)) == fixture("context_expected.json")?
+        assert context.messages.len() == 6u64
+        assert context.thinking_level == "low"
+        assert context.has_model
+        assert context.model_provider == "mock"
+        assert context.model_id == "mock-chat-2"
+        let older = bloodpi.core.session.Session.context(session, .Some("c0000008"))
+        assert older.messages.len() == 5u64
+        assert older.thinking_level == "high"
+        assert older.has_model
+        assert older.model_provider == "mock"
+        assert older.model_id == "mock-chat"
+        let older_json = bloodpi.core.json.stringify(bloodpi.core.session.context_json(older))
+        assert older_json.contains("\"role\":\"system\"")
+        assert older_json.contains("\"role\":\"custom\"")
+        assert older_json.contains("kept question")
+    }
+}
+
+test "session legacy migration rewrites atomically and matches golden" {
+    provide { std.sys.Host } {
+        let dir = ".blood/session-tests/migration"
+        reset_dir(dir)?
+        let v1_path = "${dir}/legacy_v1.jsonl"
+        write_text_file(v1_path.clone(), fixture("legacy_v1.jsonl")?)?
+        let v1 = bloodpi.core.session.load(v1_path)?
+        let v1_expected = fixture("legacy_v1_migrated.jsonl")?
+        assert v1.migrated
+        assert bloodpi.core.session.serialize(v1) == v1_expected
+        assert read_text_file(v1_path)? == v1_expected
+        assert bloodpi.core.session.Session.get_leaf_id(v1) == .Some("c8214378")
+        let v1_reload = bloodpi.core.session.load(v1_path)?
+        assert !v1_reload.migrated
+        assert bloodpi.core.session.serialize(v1_reload) == v1_expected
+        let v2_path = "${dir}/legacy_v2.jsonl"
+        write_text_file(v2_path.clone(), fixture("legacy_v2.jsonl")?)?
+        let v2 = bloodpi.core.session.load(v2_path)?
+        let v2_expected = fixture("legacy_v2_migrated.jsonl")?
+        assert v2.migrated
+        assert bloodpi.core.session.serialize(v2) == v2_expected
+        assert read_text_file(v2_path)? == v2_expected
+        let v2_entries = bloodpi.core.session.Session.entries(v2)
+        match bloodpi.core.json.Value.get(v2_entries[0], "message") {
+            .Some(message) => assert text_field(message, "role") == "custom",
+            .None => assert false,
+        }
+    }
+}
+
+test "session malformed files exit with diagnostics and never rewrite" {
+    provide { std.sys.Host } {
+        let dir = ".blood/session-tests/malformed"
+        reset_dir(dir)?
+        let cases = ["malformed_truncated.jsonl", "malformed_invalid_header.jsonl", "malformed_invalid_entry.jsonl", "malformed_duplicate.jsonl"]
+        for i in 0..cases.len() {
+            let name = cases[i].clone()
+            let path = "${dir}/${name}"
+            let original = fixture(name)?
+            write_text_file(path, original)?
+            let outcome = load_capture(path)
+            assert !outcome.ok
+            assert read_text_file(path)? == original
+            if name == "malformed_truncated.jsonl" {
+                assert outcome.kind == bloodpi.core.session.ErrorKind.MalformedJsonl
+                assert outcome.message.starts_with("Malformed session JSONL at line 3:")
+            } else if name == "malformed_invalid_header.jsonl" {
+                assert outcome.kind == bloodpi.core.session.ErrorKind.InvalidHeader
+                assert outcome.message == "Session file is not a valid pi session: ${path}"
+            } else if name == "malformed_invalid_entry.jsonl" {
+                assert outcome.kind == bloodpi.core.session.ErrorKind.InvalidEntry
+                assert outcome.message == "Session entry at line 2 is missing parentId"
+            } else {
+                assert outcome.kind == bloodpi.core.session.ErrorKind.DuplicateId
+                assert outcome.message == "Duplicate session entry id same at line 3"
+            }
+        }
+        let invalid_ids = ["", "-bad", "bad-", "a b", "a/b"]
+        for i in 0..invalid_ids.len() {
+            let invalid = try {
+                bloodpi.core.session.assert_valid_session_id(invalid_ids[i].clone())?
+                TestError { message: "unexpected success" }
+            } catch {
+                bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+            }
+            assert invalid.message == "invalid-session-id:Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character"
+        }
+        bloodpi.core.session.assert_valid_session_id("Abc_1.2-3")?
+    }
+}
+
+test "session durability read-only write failure preserves old file and rolls back memory" {
+    provide { std.sys.Host } {
+        let dir = ".blood/session-tests/durable"
+        reset_dir(dir)?
+        let path = "${dir}/session.jsonl"
+        let session = bloodpi.core.session.Session.create("/work/durable", "sess-durable", "2025-08-08T00:00:00.000Z", .None)?
+        bloodpi.core.session.Session.set_clock(mut session, "2025-08-08T00:00:01.000Z", "durable-seed")
+        bloodpi.core.session.Session.save(mut session, path)?
+        let first = json_value("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"first\"}]}")?
+        let first_id = bloodpi.core.session.append_message(mut session, first)?
+        let before = read_text_file(path)?
+        let before_count = bloodpi.core.session.Session.entry_count(session)
+        assert before_count == 1u64
+        assert bloodpi.core.session.Session.get_leaf_id(session) == .Some(first_id.clone())
+        let locked = run_command("chmod", ["555", dir.clone()])?
+        assert locked.ok()
+        let second = json_value("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"second\"}]}")?
+        let failed = try {
+            let _ignored = bloodpi.core.session.append_message(mut session, second)?
+            false
+        } catch {
+            bloodpi.core.session.Error { .. } => true,
+        }
+        let unlocked = run_command("chmod", ["755", dir.clone()])?
+        assert unlocked.ok()
+        assert failed
+        assert bloodpi.core.session.Session.entry_count(session) == before_count
+        assert bloodpi.core.session.Session.get_leaf_id(session) == .Some(first_id)
+        assert read_text_file(path)? == before
+        let names = list_names(dir)?
+        assert names.len() == 1u64
+        assert names[0] == "session.jsonl"
+        let lazy_path = "${dir}/lazy.jsonl"
+        let lazy = bloodpi.core.session.open(lazy_path, bloodpi.core.session.OpenRequest { cwd: "/work/lazy", timestamp: "2025-08-08T00:00:02.000Z", id: "sess-lazy" })?
+        bloodpi.core.session.Session.set_clock(mut lazy, "2025-08-08T00:00:03.000Z", "lazy-seed")
+        let _model = bloodpi.core.session.append_model_change(mut lazy, "mock", "mock-chat")?
+        assert !path_exists(lazy_path)
+        let hello = json_value("{\"role\":\"user\",\"content\":\"hello\"}")?
+        let _hello = bloodpi.core.session.append_message(mut lazy, hello)?
+        assert path_exists(lazy_path)
+        let lazy_loaded = bloodpi.core.session.load(lazy_path)?
+        assert bloodpi.core.session.Session.entry_count(lazy_loaded) == 2u64
+        let empty_path = "${dir}/empty.jsonl"
+        write_text_file(empty_path, "")?
+        let opened = bloodpi.core.session.open(empty_path, bloodpi.core.session.OpenRequest { cwd: "/work/empty", timestamp: "2025-08-08T00:00:04.000Z", id: "sess-empty" })?
+        assert bloodpi.core.session.Session.get_id(opened) == "sess-empty"
+        let empty_loaded = bloodpi.core.session.load(empty_path)?
+        assert bloodpi.core.session.Session.entry_count(empty_loaded) == 0u64
+    }
+}
+
+test "session fork and branched sessions match oracle behavior" {
+    provide { std.sys.Host } {
+        let base = ".blood/session-tests/fork"
+        reset_dir(base)?
+        let source_path = "${base}/source.jsonl"
+        let source_text = fixture("full_session.jsonl")?
+        write_text_file(source_path, source_text)?
+        let forked = bloodpi.core.session.fork_from(source_path, bloodpi.core.session.ForkRequest { target_cwd: "/work/fork-target", target_dir: base.clone(), new_id: "sess-fork", timestamp: "2025-04-05T06:07:08.009Z" })?
+        assert bloodpi.core.session.Session.get_id(forked) == "sess-fork"
+        assert bloodpi.core.session.Session.get_cwd(forked) == "/work/fork-target"
+        assert bloodpi.core.session.Session.entry_count(forked) == 15u64
+        let forked_header = bloodpi.core.session.Session.header(forked)
+        assert text_field(forked_header, "type") == "session"
+        assert number_field(forked_header, "version") == "3"
+        assert text_field(forked_header, "id") == "sess-fork"
+        assert text_field(forked_header, "timestamp") == "2025-04-05T06:07:08.009Z"
+        assert text_field(forked_header, "cwd") == "/work/fork-target"
+        assert text_field(forked_header, "parentSession") == source_path
+        let forked_text = bloodpi.core.session.serialize(forked)
+        assert forked_text == "${bloodpi.core.json.stringify(forked_header)}\n${text_after_first_newline(source_text)}"
+        let forked_file = bloodpi.core.session.Session.get_file(forked)
+        assert forked_file == "${base}/2025-04-05T06-07-08-009Z_sess-fork.jsonl"
+        assert read_text_file(forked_file)? == forked_text
+        let reloaded = bloodpi.core.session.load(forked_file)?
+        assert bloodpi.core.session.serialize(reloaded) == forked_text
+        assert bloodpi.core.session.Session.get_leaf_id(reloaded) == .Some("a1000015")
+        let bad_path = "${base}/bad.jsonl"
+        write_text_file(bad_path.clone(), fixture("malformed_invalid_header.jsonl")?)?
+        let bad_fork = try {
+            let _ignored = bloodpi.core.session.fork_from(bad_path, bloodpi.core.session.ForkRequest { target_cwd: "/work/fork-target", target_dir: base.clone(), new_id: "sess-bad", timestamp: "2025-04-05T06:07:08.009Z" })?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert bad_fork.message == "empty-session-source:Cannot fork: source session file is empty or invalid: ${bad_path}"
+        let missing_fork = try {
+            let _ignored = bloodpi.core.session.fork_from("${base}/missing.jsonl", bloodpi.core.session.ForkRequest { target_cwd: "/work/fork-target", target_dir: base.clone(), new_id: "sess-missing", timestamp: "2025-04-05T06:07:08.009Z" })?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert missing_fork.message == "empty-session-source:Cannot fork: source session file is empty or invalid: ${base}/missing.jsonl"
+        let tree_session = bloodpi.core.session.Session.parse(fixture("tree_session.jsonl")?)?
+        let branched_dir = ".blood/session-tests/branched"
+        reset_dir(branched_dir)?
+        let branched = bloodpi.core.session.create_branched_session(tree_session, "t0000005", bloodpi.core.session.BranchRequest { new_id: "sess-branched", timestamp: "2025-05-06T07:08:09.010Z", target_dir: branched_dir.clone() })?
+        let entries = bloodpi.core.session.Session.entries(branched)
+        assert entries.len() == 5u64
+        let ids = entry_ids(entries)
+        assert ids[0] == "t0000001"
+        assert ids[1] == "t0000002"
+        assert ids[2] == "t0000003"
+        assert ids[3] == "t0000005"
+        assert ids[4] == "18783245"
+        assert text_field(entries[3], "parentId") == "t0000003"
+        assert text_field(entries[4], "type") == "label"
+        assert text_field(entries[4], "parentId") == "t0000005"
+        assert text_field(entries[4], "targetId") == "t0000002"
+        assert text_field(entries[4], "label") == "good"
+        assert text_field(entries[4], "timestamp") == "2025-01-01T00:00:04.000Z"
+        let branched_header = bloodpi.core.session.Session.header(branched)
+        assert text_field(branched_header, "id") == "sess-branched"
+        assert text_field(branched_header, "cwd") == "/work/tree"
+        match bloodpi.core.json.Value.get(branched_header, "parentSession") {
+            .Some(_) => assert false,
+            .None => (),
+        }
+        assert bloodpi.core.session.Session.get_leaf_id(branched) == .Some("18783245")
+        let branched_file = bloodpi.core.session.Session.get_file(branched)
+        assert branched_file == "${branched_dir}/2025-05-06T07-08-09-010Z_sess-branched.jsonl"
+        assert read_text_file(branched_file)? == bloodpi.core.session.serialize(branched)
+        let missing_leaf = try {
+            let _ignored = bloodpi.core.session.create_branched_session(tree_session, "missing", bloodpi.core.session.BranchRequest { new_id: "sess-none", timestamp: "2025-05-06T07:08:09.010Z", target_dir: branched_dir.clone() })?
+            TestError { message: "unexpected success" }
+        } catch {
+            bloodpi.core.session.Error { kind, detail } => TestError { message: "${kind.label()}:${detail}" },
+        }
+        assert missing_leaf.message == "entry-not-found:Entry missing not found"
+        let remap = bloodpi.core.session.Session.create("/work/remap", "sess-remap", "2025-06-01T00:00:00.000Z", .None)?
+        bloodpi.core.session.Session.set_clock(mut remap, "2025-06-01T00:00:01.000Z", "remap-seed")
+        let remap_user = json_value("{\"role\":\"user\",\"content\":\"first\"}")?
+        let remap_user_id = bloodpi.core.session.append_message(mut remap, remap_user)?
+        let remap_label_id = bloodpi.core.session.append_label(mut remap, remap_user_id, .Some("mark"))?
+        let remap_comp_id = bloodpi.core.session.append_compaction(mut remap, "sum", .Some(remap_label_id.clone()), 10u64, .None, .None, .None, .None)?
+        let remap_second = json_value("{\"role\":\"user\",\"content\":\"second\"}")?
+        let remap_second_id = bloodpi.core.session.append_message(mut remap, remap_second)?
+        let remap_dir = ".blood/session-tests/branched-remap"
+        reset_dir(remap_dir)?
+        let remapped = bloodpi.core.session.create_branched_session(remap, remap_second_id, bloodpi.core.session.BranchRequest { new_id: "sess-remap-b", timestamp: "2025-06-02T00:00:00.000Z", target_dir: remap_dir })?
+        let remap_entries = bloodpi.core.session.Session.entries(remapped)
+        assert remap_entries.len() == 4u64
+        assert text_field(remap_entries[0], "id") == remap_user_id
+        assert text_field(remap_entries[1], "id") == remap_comp_id
+        assert text_field(remap_entries[1], "firstKeptEntryId") == remap_comp_id
+        assert text_field(remap_entries[2], "id") == remap_second_id
+        assert text_field(remap_entries[2], "parentId") == remap_comp_id
+        assert text_field(remap_entries[3], "type") == "label"
+        assert text_field(remap_entries[3], "targetId") == remap_user_id
+        assert text_field(remap_entries[3], "label") == "mark"
+        match bloodpi.core.json.Value.get(remap_entries[0], "id") {
+            .Some(_) => (),
+            .None => assert false,
+        }
+        let recent = bloodpi.core.session.find_most_recent_session(branched_dir, .None)
+        assert recent == .Some("${branched_dir}/2025-05-06T07-08-09-010Z_sess-branched.jsonl".clone())
+        match bloodpi.core.session.read_session_header("${branched_dir}/2025-05-06T07-08-09-010Z_sess-branched.jsonl") {
+            .Some(header) => assert text_field(header, "id") == "sess-branched",
+            .None => assert false,
+        }
+    }
+}
+
+test "session durability check exits 2 unless old file stays valid" {
+    provide { std.sys.Host } {
+        let check = run_command("python3", ["tests/session/check_session_durability.py"])?
+        assert check.ok()
+        assert check.stdout.trim() == "session durability check OK"
+    }
+}
+
+test "session check rejects forbidden shortcut when golden or oracle fixtures are edited" {
+    provide { std.sys.Host } {
+        let gate = run_command("python3", ["tests/session/check_session_gate.py"])?
+        assert gate.ok()
+        assert gate.stdout.trim() == "session gate OK"
+        let selftest = run_command("python3", ["tests/session/check_session_gate.py", "--selftest"])?
+        assert selftest.ok()
+        assert selftest.stdout.trim() == "session gate selftest OK"
+    }
+}

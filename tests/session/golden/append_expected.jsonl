@@ -1,0 +1,14 @@
+{"type":"session","version":3,"id":"sess-append","timestamp":"2025-02-03T04:05:06.007Z","cwd":"/work/pi"}
+{"type":"model_change","id":"34ecfb7f","parentId":null,"timestamp":"2025-02-03T04:05:06.100Z","provider":"mock","modelId":"mock-chat"}
+{"type":"thinking_level_change","id":"34ecfa7f","parentId":"34ecfb7f","timestamp":"2025-02-03T04:05:06.100Z","thinkingLevel":"high"}
+{"type":"message","id":"34ecfd7f","parentId":"34ecfa7f","timestamp":"2025-02-03T04:05:06.100Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}
+{"type":"message","id":"34ecfc7f","parentId":"34ecfd7f","timestamp":"2025-02-03T04:05:06.100Z","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}
+{"type":"usage","id":"34ecff7f","parentId":"34ecfc7f","timestamp":"2025-02-03T04:05:06.100Z","kind":"turn","provider":"mock","model":"mock-chat","usage":{"input":3,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":5},"note":"turn note"}
+{"type":"custom","customType":"ext","data":{"count":1},"id":"34ecfe7f","parentId":"34ecff7f","timestamp":"2025-02-03T04:05:06.100Z"}
+{"type":"session_info","id":"34ed017f","parentId":"34ecfe7f","timestamp":"2025-02-03T04:05:06.100Z","name":"line1 line2"}
+{"type":"custom_message","customType":"note","content":"visible","display":true,"details":{"k":1},"id":"34ed007f","parentId":"34ed017f","timestamp":"2025-02-03T04:05:06.100Z"}
+{"type":"label","id":"34ed037f","parentId":"34ed007f","timestamp":"2025-02-03T04:05:06.100Z","targetId":"34ecfd7f","label":"mark"}
+{"type":"compaction","id":"34ed027f","parentId":"34ed037f","timestamp":"2025-02-03T04:05:06.100Z","summary":"summary text","firstKeptEntryId":"34ecfd7f","tokensBefore":42,"details":{"d":true},"fromHook":false}
+{"type":"context_edit","id":"9ace76c2","parentId":"34ed027f","timestamp":"2025-02-03T04:05:06.100Z","targetId":"34ecfd7f","replacement":{"content":[{"type":"text","text":"edited hello"}]}}
+{"type":"branch_summary","id":"9ace77c2","parentId":"34ecfa7f","timestamp":"2025-02-03T04:05:06.100Z","fromId":"9ace76c2","summary":"branch summary","fromHook":true}
+{"type":"message","id":"9ace78c2","parentId":"9ace77c2","timestamp":"2025-02-03T04:05:06.100Z","message":{"role":"user","content":[{"type":"text","text":"on branch"}]}}

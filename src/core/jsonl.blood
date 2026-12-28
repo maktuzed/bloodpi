@@ -1,0 +1,111 @@
+namespace bloodpi.core.jsonl
+
+// Strict JSON Lines reader and canonical single-line writer.
+// Each non-empty line must be one complete JSON value; errors identify the 1-based line.
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidJson,
+    BlankLine,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidJson => "invalid-jsonl",
+        .BlankLine => "blank-line",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub line: u64,
+    pub detail: str,
+}
+
+pub fn Error.format(e: Error) -> str {
+    match e.kind {
+        .InvalidJson => "JSONL parse error at line ${e.line}: ${e.detail}",
+        .BlankLine => "JSONL unexpected blank line at line ${e.line}",
+    }
+}
+
+pub fn parse_line(line: str, number: u64) -> bloodpi.core.json.Value fails { Error } {
+    try {
+        bloodpi.core.json.parse(line)?
+    } catch {
+        bloodpi.core.json.Error { kind, offset, path, detail } => fail Error {
+            kind: .InvalidJson,
+            line: number,
+            detail: "${kind.label()} at byte ${offset} path ${path}: ${detail}",
+        },
+    }
+}
+
+pub fn parse(text: str) -> Vec<bloodpi.core.json.Value> fails { Error } {
+    let values: Vec<bloodpi.core.json.Value> = []
+    if text.len() == 0 {
+        return values
+    }
+    let line_number: u64 = 1
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 10 {
+            let raw = text[start..i].clone()
+            let line = strip_cr(raw)
+            if line.trim().len() > 0 {
+                values.push(parse_line(line, line_number)?)
+            }
+            line_number = line_number + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if start < text.len() {
+        let raw = text[start..text.len()].clone()
+        let line = strip_cr(raw)
+        if line.trim().len() > 0 {
+            values.push(parse_line(line, line_number)?)
+        }
+    }
+    values
+}
+
+priv fn strip_cr(line: str) -> str {
+    if line.len() > 0 && line.byte(line.len() - 1) == 13 {
+        return line[0..line.len() - 1].clone()
+    }
+    line.clone()
+}
+
+pub fn stringify_record(value: bloodpi.core.json.Value) -> str {
+    "${bloodpi.core.json.stringify(value)}\n"
+}
+
+pub fn stringify(values: Vec<bloodpi.core.json.Value>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..values.len() {
+        out.push_str(bloodpi.core.json.stringify(values[i]))
+        out.push_byte(10)
+    }
+    out.into_str_lossy()
+}
+
+test "jsonl parses blank lines and reports strict malformed diagnostics" {
+    let values = parse("{\"a\":1}\n\n{\"b\":2}")?
+    assert values.len() == 2u64
+    let first = bloodpi.core.json.Value.get(values[0], "a") ?? bloodpi.core.json.Value.Null
+    assert first.as_number_text() == .Some("1")
+    let rendered = stringify(values)
+    assert rendered == "{\"a\":1}\n{\"b\":2}\n"
+    let err = try {
+        parse("{\"a\":1}\n{\"b\":")?
+        assert false
+        bloodpi.core.jsonl.Error { kind: .BlankLine, line: 0u64, detail: "unexpected success" }
+    } catch {
+        bloodpi.core.jsonl.Error { kind, line, detail } => bloodpi.core.jsonl.Error { kind: kind, line: line, detail: detail.clone() }
+    }
+    assert err.kind == .InvalidJson
+    assert err.line == 2u64
+    assert err.format().starts_with("JSONL parse error at line 2:")
+}

@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"sess-dup","timestamp":"2025-01-02T03:04:05.678Z","cwd":"/x"}
+{"type":"message","id":"same","parentId":null,"timestamp":"2025-01-02T03:04:05.001Z","message":{"role":"user","content":"a"}}
+{"type":"message","id":"same","parentId":"same","timestamp":"2025-01-02T03:04:05.002Z","message":{"role":"user","content":"b"}}

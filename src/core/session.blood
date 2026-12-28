@@ -1,0 +1,2227 @@
+namespace bloodpi.core.session
+
+// Session store compatible with pi 1.12.0 JSONL session files (version 3).
+// Owns the session model, strict JSONL parsing, atomic durable writes,
+// legacy v1/v2 migrations, branch tree operations and context projection.
+
+const CURRENT_SESSION_VERSION: u64 = 3
+const MAX_SESSION_BYTES: u64 = 64 * 1024 * 1024
+const MAX_SESSION_ID_BYTES: u64 = 256
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidId,
+    InvalidHeader,
+    MalformedJsonl,
+    InvalidEntry,
+    DuplicateId,
+    EntryNotFound,
+    NotOnBranch,
+    NotEditable,
+    InvalidReplacement,
+    EmptySource,
+    MissingHeader,
+    Io,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidId => "invalid-session-id",
+        .InvalidHeader => "invalid-session-header",
+        .MalformedJsonl => "malformed-session-jsonl",
+        .InvalidEntry => "invalid-session-entry",
+        .DuplicateId => "duplicate-entry-id",
+        .EntryNotFound => "entry-not-found",
+        .NotOnBranch => "entry-not-on-branch",
+        .NotEditable => "entry-not-editable",
+        .InvalidReplacement => "invalid-context-replacement",
+        .EmptySource => "empty-session-source",
+        .MissingHeader => "missing-session-header",
+        .Io => "session-io-error",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub detail: str,
+}
+
+pub fn Error.format(e: Error) -> str {
+    e.detail.clone()
+}
+
+priv fn err(kind: ErrorKind, detail: str) -> Error {
+    Error { kind: kind, detail: detail.clone() }
+}
+
+pub struct Session {
+    pub file_entries: Vec<bloodpi.core.json.Value>,
+    pub session_id: str,
+    pub cwd: str,
+    pub session_file: str,
+    pub leaf_id: Option<str>,
+    pub clock_timestamp: str,
+    pub id_seed: str,
+    pub clock_counter: u64,
+    pub migrated: bool,
+    pub flushed: bool,
+}
+
+// ---------------------------------------------------------------------------
+// JSON helpers
+// ---------------------------------------------------------------------------
+
+priv fn js(s: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.String(s.clone())
+}
+
+priv fn jb(b: bool) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Bool(b)
+}
+
+priv fn u64_text(n: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_u64(n)
+    out.into_str_lossy()
+}
+
+priv fn jnum(n: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: u64_text(n) })
+}
+
+priv fn raw_num(raw: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: raw.clone() })
+}
+
+priv fn put(mut o: bloodpi.core.json.Object, key: str, value: bloodpi.core.json.Value) {
+    bloodpi.core.json.Object.push(mut o, key, value)
+}
+
+priv fn parent_json(parent: Option<str>) -> bloodpi.core.json.Value {
+    match parent {
+        .Some(value) => js(value),
+        .None => bloodpi.core.json.Value.Null,
+    }
+}
+
+priv fn get_field(value: bloodpi.core.json.Value, key: str) -> Option<bloodpi.core.json.Value> {
+    bloodpi.core.json.Value.get(value, key)
+}
+
+priv fn get_str(value: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match get_field(value, key) {
+        .Some(found) => found.as_str(),
+        .None => .None,
+    }
+}
+
+priv fn get_bool(value: bloodpi.core.json.Value, key: str) -> Option<bool> {
+    match get_field(value, key) {
+        .Some(found) => found.as_bool(),
+        .None => .None,
+    }
+}
+
+priv fn get_u64(value: bloodpi.core.json.Value, key: str) -> Option<u64> {
+    match get_field(value, key) {
+        .Some(found) => match found.as_number_text() {
+            .Some(raw) => try_parse_u64(raw),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn try_parse_u64(raw: str) -> Option<u64> {
+    try {
+        .Some(std.text.parse_u64(raw)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+priv fn object_with(o: bloodpi.core.json.Object, key: str, value: bloodpi.core.json.Value) -> bloodpi.core.json.Object {
+    let out = bloodpi.core.json.Object.new()
+    let found = false
+    for i in 0..o.keys.len() {
+        if o.keys[i] == key {
+            put(mut out, o.keys[i].clone(), value)
+            found = true
+        } else {
+            put(mut out, o.keys[i].clone(), o.values[i].clone())
+        }
+    }
+    if !found {
+        put(mut out, key, value)
+    }
+    out
+}
+
+priv fn object_without(o: bloodpi.core.json.Object, key: str) -> bloodpi.core.json.Object {
+    let out = bloodpi.core.json.Object.new()
+    for i in 0..o.keys.len() {
+        if o.keys[i] != key {
+            put(mut out, o.keys[i].clone(), o.values[i].clone())
+        }
+    }
+    out
+}
+
+priv fn value_object(value: bloodpi.core.json.Value) -> Option<bloodpi.core.json.Object> {
+    value.as_object()
+}
+
+priv fn type_of(entry: bloodpi.core.json.Value) -> Option<str> {
+    get_str(entry, "type")
+}
+
+priv fn entry_id(entry: bloodpi.core.json.Value) -> Option<str> {
+    get_str(entry, "id")
+}
+
+priv fn is_type(entry: bloodpi.core.json.Value, kind: str) -> bool {
+    match type_of(entry) {
+        .Some(found) => found == kind,
+        .None => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Paths and I/O
+// ---------------------------------------------------------------------------
+
+priv fn map_fs_error(op: str, path: str, detail: str) -> Error {
+    err(.Io, "session ${op} failed at ${path}: ${detail}")
+}
+
+priv fn safe_path(path: str, op: str) -> str fails { Error } {
+    try {
+        bloodpi.core.fs.normalize_path(path)?
+    } catch {
+        bloodpi.core.fs.Error { op: fs_op, path: fs_path, detail, .. } => fail map_fs_error(op, fs_path, "${fs_op}: ${detail}"),
+    }
+}
+
+pub fn text_bytes(text: str) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() {
+        bytes.push(text.byte(i))
+    }
+    bytes
+}
+
+priv fn fs_exists(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    try {
+        bloodpi.core.fs.exists(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: fs_path, detail, .. } => fail map_fs_error("exists", fs_path, detail),
+    }
+}
+
+priv fn fs_make_dir_all(path: str) needs { std.sys.Fs } fails { Error } {
+    try {
+        bloodpi.core.fs.make_dir_all(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: fs_path, detail, .. } => fail map_fs_error("make_dir_all", fs_path, detail),
+    }
+}
+
+priv fn fs_read_text(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    try {
+        bloodpi.core.fs.read_text_bounded(path, MAX_SESSION_BYTES)?
+    } catch {
+        bloodpi.core.fs.Error { path: fs_path, detail, .. } => fail map_fs_error("read", fs_path, detail),
+    }
+}
+
+priv fn fs_write_durable(path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "write")?
+    match bloodpi.core.fs.parent_path(safe) {
+        .Some(parent) => {
+            if parent.len() > 0 && parent != "." && parent != "/" {
+                fs_make_dir_all(parent)?
+            }
+        },
+        .None => (),
+    }
+    let bytes = text_bytes(text)
+    try {
+        std.sys.Fs.write_durable(safe, bytes, .Stable)?
+        ()
+    } catch {
+        std.sys.IoError { kind, .. } => fail map_fs_error("write", safe, std.sys.IoKind.message(kind)),
+    }
+}
+
+priv fn fs_list_dir(path: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    try {
+        bloodpi.core.fs.list_dir(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: fs_path, detail, .. } => fail map_fs_error("list", fs_path, detail),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Time and identifiers
+// ---------------------------------------------------------------------------
+
+pub fn iso_from_ns(ns: i64) -> str {
+    let stamp = std.time.Timestamp { ns: ns }
+    let dt = std.time.utc(stamp)
+    let base = std.time.format_civil(dt, "%Y-%m-%dT%H:%M:%S")
+    let ms = dt.time.nano / 1_000_000
+    let frac = if ms < 10 {
+        "00${ms}"
+    } else if ms < 100 {
+        "0${ms}"
+    } else {
+        "${ms}"
+    }
+    "${base}.${frac}Z"
+}
+
+pub fn iso_now() -> str needs { std.sys.Clock } {
+    iso_from_ns(std.time.wall_ns())
+}
+
+fn is_ascii_alnum(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+fn is_id_char(b: u8) -> bool {
+    is_ascii_alnum(b) || b == 45 || b == 46 || b == 95
+}
+
+pub fn assert_valid_session_id(id: str) -> () fails { Error } {
+    let valid = id.len() > 0 && id.len() <= MAX_SESSION_ID_BYTES && is_ascii_alnum(id.byte(0)) && is_ascii_alnum(id.byte(id.len() - 1))
+    if valid {
+        for i in 0..id.len() {
+            if !is_id_char(id.byte(i)) {
+                fail err(.InvalidId, "Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character")
+            }
+        }
+        return
+    }
+    fail err(.InvalidId, "Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character")
+}
+
+pub fn is_valid_session_id(id: str) -> bool {
+    try {
+        assert_valid_session_id(id)?
+        true
+    } catch {
+        bloodpi.core.session.Error { .. } => false,
+    }
+}
+
+priv fn fnv1a(text: str) -> u64 {
+    let hash: u64 = 14695981039346656037
+    for i in 0..text.len() {
+        hash = std.u64.wrapping_mul(hash ^ text.byte(i).to_u64(), 1099511628211)
+    }
+    hash
+}
+
+priv fn deterministic_id(seed: str, counter: u64) -> str {
+    let material = "${seed}:${counter}"
+    std.text.fmt_hex_u64(fnv1a(material) >> 32, 8)
+}
+
+priv fn session_contains_id(session: Session, id: str) -> bool {
+    for i in 1..session.file_entries.len() {
+        if entry_id(session.file_entries[i]) == .Some(id.clone()) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn random_short_id() -> str needs { std.sys.Random } fails { Error } {
+    let uuid = try {
+        std.Uuid.v4()?
+    } catch {
+        std.os.Errno { .. } => fail err(.Io, "session id generation failed: random source unavailable"),
+    }
+    let text = uuid.text()
+    text[0..8].clone()
+}
+
+priv fn random_uuid_text() -> str needs { std.sys.Random } fails { Error } {
+    let uuid = try {
+        std.Uuid.v4()?
+    } catch {
+        std.os.Errno { .. } => fail err(.Io, "session id generation failed: random source unavailable"),
+    }
+    uuid.text()
+}
+
+priv fn next_generated_id(mut session: Session) -> str needs { std.sys.Random } fails { Error } {
+    let attempt: u64 = 0
+    while attempt < 100 {
+        let candidate = if session.id_seed.len() > 0 {
+            let generated = deterministic_id(session.id_seed, session.clock_counter)
+            session.clock_counter = session.clock_counter + 1
+            generated
+        } else {
+            random_short_id()?
+        }
+        if !session_contains_id(session, candidate) {
+            return candidate
+        }
+        attempt = attempt + 1
+    }
+    random_uuid_text()?
+}
+
+priv fn next_timestamp(session: Session) -> str needs { std.sys.Clock } {
+    if session.clock_timestamp.len() > 0 {
+        return session.clock_timestamp.clone()
+    }
+    iso_now()
+}
+
+// ---------------------------------------------------------------------------
+// Construction and clock
+// ---------------------------------------------------------------------------
+
+pub fn Session.create(cwd: str, id: str, timestamp: str, parent_session: Option<str>) -> Session fails { Error } {
+    assert_valid_session_id(id)?
+    let header = bloodpi.core.json.Object.new()
+    put(mut header, "type", js("session"))
+    put(mut header, "version", jnum(CURRENT_SESSION_VERSION))
+    put(mut header, "id", js(id))
+    put(mut header, "timestamp", js(timestamp))
+    put(mut header, "cwd", js(cwd))
+    match parent_session {
+        .Some(path) => put(mut header, "parentSession", js(path)),
+        .None => (),
+    }
+    let entries: Vec<bloodpi.core.json.Value> = []
+    entries.push(bloodpi.core.json.Value.Object(header))
+    Session {
+        file_entries: entries,
+        session_id: id.clone(),
+        cwd: cwd.clone(),
+        session_file: "",
+        leaf_id: .None,
+        clock_timestamp: "",
+        id_seed: "",
+        clock_counter: 0,
+        migrated: false,
+        flushed: false,
+    }
+}
+
+pub fn new_session(cwd: str, timestamp: str, parent_session: Option<str>) -> Session needs { std.sys.Random, std.sys.Clock } fails { Error } {
+    let id = try {
+        std.Uuid.v7()?
+    } catch {
+        std.os.Errno { .. } => fail err(.Io, "session id generation failed: random source unavailable"),
+    }
+    let ts = if timestamp.len() > 0 { timestamp.clone() } else { iso_now() }
+    Session.create(cwd, id.text(), ts, parent_session)?
+}
+
+pub fn Session.set_clock(mut session: Session, timestamp: str, id_seed: str) {
+    session.clock_timestamp = timestamp.clone()
+    session.id_seed = id_seed.clone()
+    session.clock_counter = 0
+}
+
+pub fn Session.get_id(session: Session) -> str {
+    session.session_id.clone()
+}
+
+pub fn Session.get_cwd(session: Session) -> str {
+    session.cwd.clone()
+}
+
+pub fn Session.get_file(session: Session) -> str {
+    session.session_file.clone()
+}
+
+pub fn Session.get_leaf_id(session: Session) -> Option<str> {
+    session.leaf_id.clone()
+}
+
+pub fn Session.header(session: Session) -> bloodpi.core.json.Value {
+    if session.file_entries.len() == 0 {
+        return bloodpi.core.json.Value.Null
+    }
+    session.file_entries[0].clone()
+}
+
+pub fn Session.entries(session: Session) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    for i in 1..session.file_entries.len() {
+        out.push(session.file_entries[i].clone())
+    }
+    out
+}
+
+pub fn Session.entry_count(session: Session) -> u64 {
+    if session.file_entries.len() == 0 {
+        return 0
+    }
+    session.file_entries.len() - 1
+}
+
+// ---------------------------------------------------------------------------
+// Serialization and persistence
+// ---------------------------------------------------------------------------
+
+pub fn serialize(session: Session) -> str {
+    bloodpi.core.jsonl.stringify(session.file_entries)
+}
+
+pub fn Session.rewrite_atomic(mut session: Session) needs { std.sys.Fs } fails { Error } {
+    if session.session_file.len() == 0 {
+        fail err(.Io, "session has no file path")
+    }
+    fs_write_durable(session.session_file, serialize(session))?
+    session.flushed = true
+}
+
+pub fn Session.save(mut session: Session, path: str) needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "save")?
+    session.session_file = safe
+    session.flushed = false
+    fs_write_durable(session.session_file, serialize(session))?
+    session.flushed = true
+}
+
+priv fn has_conversation(session: Session) -> bool {
+    for i in 1..session.file_entries.len() {
+        let entry = session.file_entries[i]
+        if is_type(entry, "message") {
+            match get_field(entry, "message") {
+                .Some(message) => {
+                    let role = get_str(message, "role")
+                    if role == .Some("user") || role == .Some("assistant") {
+                        return true
+                    }
+                },
+                .None => (),
+            }
+        }
+    }
+    false
+}
+
+priv fn persist_after_append(mut session: Session) needs { std.sys.Fs } fails { Error } {
+    if session.session_file.len() == 0 {
+        return
+    }
+    if !session.flushed {
+        if !has_conversation(session) {
+            return
+        }
+    }
+    fs_write_durable(session.session_file, serialize(session))?
+    session.flushed = true
+}
+
+priv fn push_entry_with_index(mut session: Session, entry: bloodpi.core.json.Value, index: u64) needs { std.sys.Fs } fails { Error } {
+    let previous_leaf = session.leaf_id.clone()
+    session.file_entries.push(entry.clone())
+    session.leaf_id = entry_id(entry)
+    let saved = try {
+        persist_after_append(mut session)?
+        ()
+    } catch {
+        Error { kind, detail } => {
+            session.file_entries.truncate(index)
+            session.leaf_id = previous_leaf
+            fail Error { kind: kind, detail: detail }
+        }
+    }
+    saved
+}
+
+// ---------------------------------------------------------------------------
+// Append operations
+// ---------------------------------------------------------------------------
+
+priv fn base_object(kind: str, id: str, parent: Option<str>, timestamp: str) -> bloodpi.core.json.Object {
+    let obj = bloodpi.core.json.Object.new()
+    put(mut obj, "type", js(kind))
+    put(mut obj, "id", js(id))
+    put(mut obj, "parentId", parent_json(parent))
+    put(mut obj, "timestamp", js(timestamp))
+    obj
+}
+
+pub fn append_message(mut session: Session, message: bloodpi.core.json.Value) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = base_object("message", id, session.leaf_id, timestamp)
+    put(mut obj, "message", message)
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn append_thinking_level_change(mut session: Session, level: str) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = base_object("thinking_level_change", id, session.leaf_id, timestamp)
+    put(mut obj, "thinkingLevel", js(level))
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn append_model_change(mut session: Session, provider: str, model_id: str) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = base_object("model_change", id, session.leaf_id, timestamp)
+    put(mut obj, "provider", js(provider))
+    put(mut obj, "modelId", js(model_id))
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn append_usage(mut session: Session, kind: str, provider: str, model: str, usage: bloodpi.core.json.Value, note: Option<str>) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = base_object("usage", id, session.leaf_id, timestamp)
+    put(mut obj, "kind", js(kind))
+    put(mut obj, "provider", js(provider))
+    put(mut obj, "model", js(model))
+    put(mut obj, "usage", usage)
+    match note {
+        .Some(value) => {
+            if value.len() > 0 {
+                put(mut obj, "note", js(value))
+            }
+        },
+        .None => (),
+    }
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn append_compaction(mut session: Session, summary: str, first_kept_entry_id: Option<str>, tokens_before: u64, details: Option<bloodpi.core.json.Value>, from_hook: Option<bool>, usage: Option<bloodpi.core.json.Value>, system_message: Option<bloodpi.core.json.Value>) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = base_object("compaction", id, session.leaf_id, timestamp)
+    put(mut obj, "summary", js(summary))
+    match first_kept_entry_id {
+        .Some(value) => put(mut obj, "firstKeptEntryId", js(value)),
+        .None => put(mut obj, "firstKeptEntryId", js(id)),
+    }
+    put(mut obj, "tokensBefore", jnum(tokens_before))
+    match details {
+        .Some(value) => put(mut obj, "details", value),
+        .None => (),
+    }
+    match usage {
+        .Some(value) => put(mut obj, "usage", value),
+        .None => (),
+    }
+    match from_hook {
+        .Some(value) => put(mut obj, "fromHook", jb(value)),
+        .None => (),
+    }
+    match system_message {
+        .Some(value) => put(mut obj, "systemMessage", value),
+        .None => (),
+    }
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn append_custom_entry(mut session: Session, custom_type: str, data: Option<bloodpi.core.json.Value>) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = bloodpi.core.json.Object.new()
+    put(mut obj, "type", js("custom"))
+    put(mut obj, "customType", js(custom_type))
+    match data {
+        .Some(value) => put(mut obj, "data", value),
+        .None => (),
+    }
+    put(mut obj, "id", js(id))
+    put(mut obj, "parentId", parent_json(session.leaf_id))
+    put(mut obj, "timestamp", js(timestamp))
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn append_session_info(mut session: Session, name: str) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let sanitized = sanitize_session_name(name)
+    let obj = base_object("session_info", id, session.leaf_id, timestamp)
+    put(mut obj, "name", js(sanitized))
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+priv fn sanitize_session_name(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let pending_break = false
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b == 13 || b == 10 {
+            pending_break = true
+        } else {
+            if pending_break {
+                if out.len() > 0 {
+                    out.push_byte(32)
+                }
+                pending_break = false
+            }
+            out.push_byte(b)
+        }
+    }
+    if pending_break && out.len() > 0 {
+        // Trailing break runs are trimmed below.
+    }
+    let text = out.into_str_lossy()
+    text.trim().clone()
+}
+
+pub fn append_custom_message(mut session: Session, custom_type: str, content: bloodpi.core.json.Value, display: bool, details: Option<bloodpi.core.json.Value>) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = bloodpi.core.json.Object.new()
+    put(mut obj, "type", js("custom_message"))
+    put(mut obj, "customType", js(custom_type))
+    put(mut obj, "content", content)
+    put(mut obj, "display", jb(display))
+    match details {
+        .Some(value) => put(mut obj, "details", value),
+        .None => (),
+    }
+    put(mut obj, "id", js(id))
+    put(mut obj, "parentId", parent_json(session.leaf_id))
+    put(mut obj, "timestamp", js(timestamp))
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn Session.find_entry(session: Session, id: str) -> Option<bloodpi.core.json.Value> {
+    for i in 1..session.file_entries.len() {
+        if entry_id(session.file_entries[i]) == .Some(id.clone()) {
+            return .Some(session.file_entries[i].clone())
+        }
+    }
+    .None
+}
+
+pub fn Session.leaf_entry(session: Session) -> Option<bloodpi.core.json.Value> {
+    match session.leaf_id {
+        .Some(id) => Session.find_entry(session, id),
+        .None => .None,
+    }
+}
+
+pub fn Session.branch_ids(session: Session, from_id: Option<str>) -> Vec<str> {
+    let path: Vec<str> = []
+    let start: Option<str> = match from_id {
+        .Some(value) => Option.Some(value.clone()),
+        .None => session.leaf_id.clone(),
+    }
+    let current_id = start
+    let steps: u64 = 0
+    while steps <= session.file_entries.len() {
+        match current_id {
+            .Some(id) => {
+                match Session.find_entry(session, id) {
+                    .Some(entry) => {
+                        path.push(id)
+                        current_id = match get_field(entry, "parentId") {
+                            .Some(parent) => parent.as_str(),
+                            .None => .None,
+                        }
+                        steps = steps + 1
+                    },
+                    .None => break,
+                }
+            },
+            .None => break,
+        }
+    }
+    path
+}
+
+pub fn Session.branch(session: Session, from_id: Option<str>) -> Vec<bloodpi.core.json.Value> {
+    let ids = Session.branch_ids(session, from_id)
+    let out: Vec<bloodpi.core.json.Value> = []
+    let i = ids.len()
+    while i > 0 {
+        i = i - 1
+        match Session.find_entry(session, ids[i]) {
+            .Some(entry) => out.push(entry),
+            .None => (),
+        }
+    }
+    out
+}
+
+pub fn Session.branch_at(session: Session, from_id: str) -> Vec<bloodpi.core.json.Value> {
+    Session.branch(session, .Some(from_id.clone()))
+}
+
+pub fn append_context_edit(mut session: Session, target_id: str, replacement: bloodpi.core.json.Value) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    validate_replacement(replacement)?
+    let target = match Session.find_entry(session, target_id) {
+        .Some(entry) => entry,
+        .None => fail err(.EntryNotFound, "Entry ${target_id} not found"),
+    }
+    let on_branch = branch_contains(session, target_id)
+    if !on_branch {
+        fail err(.NotOnBranch, "Entry ${target_id} is not on the active branch")
+    }
+    let target_role = editable_role(target)
+    match target_role {
+        .Some(role) => {
+            let normalized = normalize_replacement(replacement, role)
+            let id = next_generated_id(mut session)?
+            let timestamp = next_timestamp(session)
+            let obj = base_object("context_edit", id, session.leaf_id, timestamp)
+            put(mut obj, "targetId", js(target_id))
+            put(mut obj, "replacement", normalized)
+            push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+            id
+        },
+        .None => fail err(.NotEditable, "Entry ${target_id} does not contribute editable model content"),
+    }
+}
+
+priv fn branch_contains(session: Session, id: str) -> bool {
+    let ids = Session.branch_ids(session, .None)
+    for i in 0..ids.len() {
+        if ids[i] == id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn validate_replacement(replacement: bloodpi.core.json.Value) -> () fails { Error } {
+    match replacement {
+        bloodpi.core.json.Value.Null => (),
+        bloodpi.core.json.Value.Object(obj) => {
+            match bloodpi.core.json.Object.get(obj, "content") {
+                .Some(content) => match content {
+                    bloodpi.core.json.Value.String(_) => (),
+                    bloodpi.core.json.Value.Array(_) => (),
+                    _ => fail err(.InvalidReplacement, "Context edit replacement must be null or contain string/array content"),
+                },
+                .None => fail err(.InvalidReplacement, "Context edit replacement must be null or contain string/array content"),
+            }
+        },
+        _ => fail err(.InvalidReplacement, "Context edit replacement must be null or contain string/array content"),
+    }
+}
+
+priv fn editable_role(entry: bloodpi.core.json.Value) -> Option<str> {
+    if is_type(entry, "custom_message") {
+        return .Some("custom")
+    }
+    if is_type(entry, "message") {
+        match get_field(entry, "message") {
+            .Some(message) => {
+                let role = get_str(message, "role")
+                if role == .Some("user") || role == .Some("assistant") || role == .Some("toolResult") {
+                    return role
+                }
+            },
+            .None => (),
+        }
+    }
+    .None
+}
+
+priv fn normalize_replacement(replacement: bloodpi.core.json.Value, target_role: str) -> bloodpi.core.json.Value {
+    if target_role == "assistant" || target_role == "toolResult" {
+        match replacement {
+            bloodpi.core.json.Value.Object(obj) => {
+                match bloodpi.core.json.Object.get(obj, "content") {
+                    .Some(bloodpi.core.json.Value.String(text)) => {
+                        let item = bloodpi.core.json.Object.new()
+                        put(mut item, "type", js("text"))
+                        put(mut item, "text", js(text))
+                        let items: Vec<bloodpi.core.json.Value> = []
+                        items.push(bloodpi.core.json.Value.Object(item))
+                        let wrapper = bloodpi.core.json.Object.new()
+                        put(mut wrapper, "content", bloodpi.core.json.Value.Array(items))
+                        return bloodpi.core.json.Value.Object(wrapper)
+                    },
+                    _ => (),
+                }
+            },
+            _ => (),
+        }
+    }
+    replacement.clone()
+}
+
+pub fn has_entry(session: Session, id: str) -> bool {
+    match Session.find_entry(session, id) {
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+pub fn append_label(mut session: Session, target_id: str, label: Option<str>) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    if !has_entry(session, target_id) {
+        fail err(.EntryNotFound, "Entry ${target_id} not found")
+    }
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = base_object("label", id, session.leaf_id, timestamp)
+    put(mut obj, "targetId", js(target_id))
+    match label {
+        .Some(value) => put(mut obj, "label", js(value)),
+        .None => (),
+    }
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn Session.get_label(session: Session, target_id: str) -> Option<str> {
+    let result: Option<str> = .None
+    for i in 1..session.file_entries.len() {
+        let entry = session.file_entries[i]
+        if is_type(entry, "label") && get_str(entry, "targetId") == .Some(target_id.clone()) {
+            match get_str(entry, "label") {
+                .Some(value) => {
+                    if value.len() > 0 {
+                        result = .Some(value)
+                    } else {
+                        result = .None
+                    }
+                },
+                .None => result = .None,
+            }
+        }
+    }
+    result
+}
+
+pub fn Session.get_label_timestamp(session: Session, target_id: str) -> Option<str> {
+    let result: Option<str> = .None
+    for i in 1..session.file_entries.len() {
+        let entry = session.file_entries[i]
+        if is_type(entry, "label") && get_str(entry, "targetId") == .Some(target_id.clone()) {
+            match get_str(entry, "label") {
+                .Some(value) => {
+                    if value.len() > 0 {
+                        result = get_str(entry, "timestamp")
+                    } else {
+                        result = .None
+                    }
+                },
+                .None => result = .None,
+            }
+        }
+    }
+    result
+}
+
+pub fn Session.get_session_name(session: Session) -> Option<str> {
+    let i = session.file_entries.len()
+    while i > 1 {
+        i = i - 1
+        let entry = session.file_entries[i]
+        if is_type(entry, "session_info") {
+            match get_str(entry, "name") {
+                .Some(value) => {
+                    let trimmed = value.trim().clone()
+                    if trimmed.len() > 0 {
+                        return .Some(trimmed)
+                    }
+                    return .None
+                },
+                .None => return .None,
+            }
+        }
+    }
+    .None
+}
+
+pub fn Session.branch_to(mut session: Session, branch_from_id: str) -> () fails { Error } {
+    if !has_entry(session, branch_from_id) {
+        fail err(.EntryNotFound, "Entry ${branch_from_id} not found")
+    }
+    session.leaf_id = .Some(branch_from_id.clone())
+}
+
+pub fn Session.reset_leaf(mut session: Session) -> () {
+    session.leaf_id = .None
+}
+
+pub fn branch_with_summary(mut session: Session, branch_from_id: Option<str>, summary: str, details: Option<bloodpi.core.json.Value>, usage: Option<bloodpi.core.json.Value>, from_hook: Option<bool>) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Error } {
+    match branch_from_id {
+        .Some(id) => {
+            if !has_entry(session, id) {
+                fail err(.EntryNotFound, "Entry ${id} not found")
+            }
+        },
+        .None => (),
+    }
+    let from_id: str = match session.leaf_id {
+        .Some(id) => id.clone(),
+        .None => "root",
+    }
+    session.leaf_id = branch_from_id.clone()
+    let id = next_generated_id(mut session)?
+    let timestamp = next_timestamp(session)
+    let obj = base_object("branch_summary", id, branch_from_id, timestamp)
+    put(mut obj, "fromId", js(from_id))
+    put(mut obj, "summary", js(summary))
+    match details {
+        .Some(value) => put(mut obj, "details", value),
+        .None => (),
+    }
+    match usage {
+        .Some(value) => put(mut obj, "usage", value),
+        .None => (),
+    }
+    match from_hook {
+        .Some(value) => put(mut obj, "fromHook", jb(value)),
+        .None => (),
+    }
+    push_entry_with_index(mut session, bloodpi.core.json.Value.Object(obj), session.file_entries.len())?
+    id
+}
+
+pub fn Session.get_latest_compaction(session: Session) -> Option<bloodpi.core.json.Value> {
+    let i = session.file_entries.len()
+    while i > 1 {
+        i = i - 1
+        if is_type(session.file_entries[i], "compaction") {
+            return .Some(session.file_entries[i].clone())
+        }
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------
+// Parsing, strict validation and migrations
+// ---------------------------------------------------------------------------
+
+priv fn vec_contains(values: Vec<str>, needle: str) -> bool {
+    for i in 0..values.len() {
+        if values[i] == needle {
+            return true
+        }
+    }
+    false
+}
+
+priv fn header_version(header: bloodpi.core.json.Value) -> u64 fails { Error } {
+    match get_field(header, "version") {
+        .Some(field) => match field.as_number_text() {
+            .Some(raw) => match try_parse_u64(raw) {
+                .Some(version) => version,
+                .None => fail err(.InvalidHeader, "Session header has an invalid version"),
+            },
+            .None => fail err(.InvalidHeader, "Session header has an invalid version"),
+        },
+        .None => 1,
+    }
+}
+
+priv fn validate_header(header: bloodpi.core.json.Value, source: str) -> () fails { Error } {
+    match type_of(header) {
+        .Some(kind) => {
+            if kind != "session" {
+                fail err(.InvalidHeader, "Session file is not a valid pi session: ${source}")
+            }
+        },
+        .None => fail err(.InvalidHeader, "Session file is not a valid pi session: ${source}"),
+    }
+    match entry_id(header) {
+        .Some(id) => {
+            if id.len() == 0 {
+                fail err(.InvalidHeader, "Session file is not a valid pi session: ${source}")
+            }
+        },
+        .None => fail err(.InvalidHeader, "Session file is not a valid pi session: ${source}"),
+    }
+}
+
+priv fn legacy_id(header_id: str, sequence: u64, attempt: u64, used: Vec<str>) -> str {
+    let salt = if attempt == 0 { "${header_id}:legacy:${sequence}" } else { "${header_id}:legacy:${sequence}:${attempt}" }
+    let candidate = std.text.fmt_hex_u64(fnv1a(salt) >> 32, 8)
+    if vec_contains(used, candidate) {
+        return legacy_id(header_id, sequence, attempt + 1, used)
+    }
+    candidate
+}
+
+priv fn migrate_v1_to_v2(entries: Vec<bloodpi.core.json.Value>, header_id: str) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    let prev_id: Option<str> = .None
+    let used: Vec<str> = []
+    let ids: Vec<str> = []
+    for i in 0..entries.len() {
+        let entry = entries[i].clone()
+        if i == 0 {
+            match value_object(entry) {
+                .Some(obj) => out.push(bloodpi.core.json.Value.Object(object_with(obj, "version", jnum(2)))),
+                .None => out.push(entry),
+            }
+            ids.push("")
+            continue
+        }
+        let id = legacy_id(header_id, i, 0, used)
+        used.push(id.clone())
+        ids.push(id.clone())
+        match value_object(entry) {
+            .Some(obj) => {
+                let with_id = object_with(obj, "id", js(id))
+                let with_parent = object_with(with_id, "parentId", parent_json(prev_id))
+                let kind = get_str(bloodpi.core.json.Value.Object(with_parent.clone()), "type")
+                if kind == .Some("compaction") {
+                    out.push(triage_compaction_index(with_parent, entries, ids, i, id))
+                } else {
+                    out.push(bloodpi.core.json.Value.Object(with_parent))
+                }
+            },
+            .None => out.push(entry),
+        }
+        prev_id = .Some(id)
+    }
+    out
+}
+
+priv fn triage_compaction_index(entry_obj: bloodpi.core.json.Object, source_entries: Vec<bloodpi.core.json.Value>, ids: Vec<str>, current_index: u64, own_id: str) -> bloodpi.core.json.Value {
+    let obj = entry_obj.clone()
+    let without = match bloodpi.core.json.Object.get(obj, "firstKeptEntryIndex") {
+        .Some(field) => match field.as_number_text() {
+            .Some(raw) => match try_parse_u64(raw) {
+                .Some(index) => {
+                    let resolved = resolve_kept_index(index, source_entries, ids)
+                    let next = object_without(obj, "firstKeptEntryIndex")
+                    if resolved.len() > 0 {
+                        object_with(next, "firstKeptEntryId", js(resolved))
+                    } else {
+                        next
+                    }
+                },
+                .None => obj,
+            },
+            .None => obj,
+        },
+        .None => obj,
+    }
+    bloodpi.core.json.Value.Object(without)
+}
+
+priv fn resolve_kept_index(index: u64, source_entries: Vec<bloodpi.core.json.Value>, ids: Vec<str>) -> str {
+    if index >= source_entries.len() || index >= ids.len() {
+        return ""
+    }
+    if index == 0 {
+        return ""
+    }
+    if is_type(source_entries[index], "session") {
+        return ""
+    }
+    ids[index].clone()
+}
+
+priv fn migrate_v2_to_v3(entries: Vec<bloodpi.core.json.Value>) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    for i in 0..entries.len() {
+        let entry = entries[i].clone()
+        if i == 0 {
+            match value_object(entry) {
+                .Some(obj) => out.push(bloodpi.core.json.Value.Object(object_with(obj, "version", jnum(3)))),
+                .None => out.push(entry),
+            }
+            continue
+        }
+        if is_type(entry, "message") {
+            match get_field(entry, "message") {
+                .Some(message) => {
+                    if get_str(message, "role") == .Some("hookMessage") {
+                        match value_object(message) {
+                            .Some(msg_obj) => {
+                                let updated_msg = bloodpi.core.json.Value.Object(object_with(msg_obj, "role", js("custom")))
+                                match value_object(entry) {
+                                    .Some(entry_obj) => {
+                                        out.push(bloodpi.core.json.Value.Object(object_with(entry_obj, "message", updated_msg)))
+                                        continue
+                                    },
+                                    .None => (),
+                                }
+                            },
+                            .None => (),
+                        }
+                    }
+                },
+                .None => (),
+            }
+        }
+        out.push(entry)
+    }
+    out
+}
+
+priv fn migrate_to_current(entries: Vec<bloodpi.core.json.Value>, version: u64, header_id: str) -> (Vec<bloodpi.core.json.Value>, bool) {
+    let migrated = false
+    let current = entries.clone()
+    if version < 2 {
+        current = migrate_v1_to_v2(current, header_id)
+        migrated = true
+    }
+    if version < 3 {
+        current = migrate_v2_to_v3(current)
+        migrated = true
+    }
+    (current.clone(), migrated)
+}
+
+priv fn validate_entries(entries: Vec<bloodpi.core.json.Value>) fails { Error } {
+    let seen: Vec<str> = []
+    for i in 1..entries.len() {
+        let entry = entries[i]
+        match value_object(entry) {
+            .Some(_) => (),
+            .None => fail err(.InvalidEntry, "Session entry at line ${i + 1} must be a JSON object"),
+        }
+        let kind = type_of(entry)
+        match kind {
+            .Some(name) => {
+                if name.len() == 0 {
+                    fail err(.InvalidEntry, "Session entry at line ${i + 1} is missing type")
+                }
+            },
+            .None => fail err(.InvalidEntry, "Session entry at line ${i + 1} is missing type"),
+        }
+        let id = entry_id(entry)
+        let id_value = match id {
+            .Some(value) => {
+                if value.len() == 0 {
+                    fail err(.InvalidEntry, "Session entry at line ${i + 1} is missing id")
+                }
+                value
+            },
+            .None => fail err(.InvalidEntry, "Session entry at line ${i + 1} is missing id"),
+        }
+        if vec_contains(seen, id_value) {
+            fail err(.DuplicateId, "Duplicate session entry id ${id_value} at line ${i + 1}")
+        }
+        seen.push(id_value)
+        match get_field(entry, "parentId") {
+            .Some(parent) => match parent {
+                bloodpi.core.json.Value.String(_) => (),
+                bloodpi.core.json.Value.Null => (),
+                _ => fail err(.InvalidEntry, "Session entry at line ${i + 1} has an invalid parentId"),
+            },
+            .None => fail err(.InvalidEntry, "Session entry at line ${i + 1} is missing parentId"),
+        }
+        match get_field(entry, "timestamp") {
+            .Some(stamp) => match stamp.as_str() {
+                .Some(_) => (),
+                .None => fail err(.InvalidEntry, "Session entry at line ${i + 1} has an invalid timestamp"),
+            },
+            .None => fail err(.InvalidEntry, "Session entry at line ${i + 1} is missing timestamp"),
+        }
+    }
+}
+
+priv fn parse_with_source(text: str, source: str) -> Session fails { Error } {
+    let values = try {
+        bloodpi.core.jsonl.parse(text)?
+    } catch {
+        bloodpi.core.jsonl.Error { line, detail, .. } => fail err(.MalformedJsonl, "Malformed session JSONL at line ${line}: ${detail}"),
+    }
+    if values.len() == 0 {
+        fail err(.InvalidHeader, "Session file is not a valid pi session: ${source}")
+    }
+    let header = values[0].clone()
+    validate_header(header, source)?
+    let version = header_version(header)?
+    let header_id = match entry_id(header) {
+        .Some(id) => id,
+        .None => fail err(.InvalidHeader, "Session file is not a valid pi session: ${source}"),
+    }
+    let cwd = get_str(header, "cwd") ?? ""
+    let migrated_result = migrate_to_current(values, version, header_id)
+    let entries = migrated_result.0
+    let migrated = migrated_result.1
+    validate_entries(entries)?
+    let leaf: Option<str> = .None
+    if entries.len() > 1 {
+        let last_id = entry_id(entries[entries.len() - 1])
+        match last_id {
+            .Some(id) => leaf = .Some(id),
+            .None => (),
+        }
+    }
+    Session {
+        file_entries: entries,
+        session_id: header_id,
+        cwd: cwd,
+        session_file: "",
+        leaf_id: leaf,
+        clock_timestamp: "",
+        id_seed: "",
+        clock_counter: 0,
+        migrated: migrated,
+        flushed: false,
+    }
+}
+
+pub fn Session.parse(text: str) -> Session fails { Error } {
+    parse_with_source(text, "<memory>")?
+}
+
+pub fn load(path: str) -> Session needs { std.sys.Fs } fails { Error } {
+    let safe = safe_path(path, "load")?
+    let present = fs_exists(safe)?
+    if !present {
+        fail err(.Io, "session read failed at ${safe}: file not found")
+    }
+    let text = fs_read_text(safe)?
+    let session = parse_with_source(text, safe)?
+    session.session_file = safe.clone()
+    session.flushed = true
+    if session.migrated {
+        session.rewrite_atomic()?
+    }
+    session
+}
+
+pub struct OpenRequest {
+    pub cwd: str,
+    pub timestamp: str,
+    pub id: str,
+}
+
+pub fn open(path: str, request: OpenRequest) -> Session needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    let cwd = request.cwd
+    let timestamp = request.timestamp
+    let id = request.id
+    let safe = safe_path(path, "open")?
+    let present = fs_exists(safe)?
+    if present {
+        let text = fs_read_text(safe)?
+        if text.len() == 0 {
+            let chosen_id = if id.len() > 0 {
+                assert_valid_session_id(id)?
+                id.clone()
+            } else {
+                let uuid = try {
+                    std.Uuid.v7()?
+                } catch {
+                    std.os.Errno { .. } => fail err(.Io, "session id generation failed: random source unavailable"),
+                }
+                uuid.text()
+            }
+            let chosen_ts = if timestamp.len() > 0 { timestamp.clone() } else { iso_now() }
+            let fresh = Session.create(cwd, chosen_id, chosen_ts, .None)?
+            fresh.session_file = safe.clone()
+            fresh.rewrite_atomic()?
+            return fresh
+        }
+        let session = parse_with_source(text, safe)?
+        session.session_file = safe.clone()
+        session.flushed = true
+        if session.migrated {
+            session.rewrite_atomic()?
+        }
+        return session
+    }
+    let fresh = if id.len() > 0 {
+        let chosen_ts = if timestamp.len() > 0 { timestamp.clone() } else { iso_now() }
+        Session.create(cwd, id, chosen_ts, .None)?
+    } else {
+        new_session(cwd, timestamp, .None)?
+    }
+    fresh.session_file = safe.clone()
+    fresh.flushed = false
+    fresh
+}
+
+// ---------------------------------------------------------------------------
+// Tree traversal
+// ---------------------------------------------------------------------------
+
+pub fn Session.get_children(session: Session, parent_id: Option<str>) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    for i in 1..session.file_entries.len() {
+        let entry = session.file_entries[i]
+        match get_field(entry, "parentId") {
+            .Some(parent) => match parent_id {
+                .Some(expected) => {
+                    if parent.as_str() == .Some(expected.clone()) {
+                        out.push(entry.clone())
+                    }
+                },
+                .None => {
+                    if parent.as_null() {
+                        out.push(entry.clone())
+                    }
+                },
+            },
+            .None => (),
+        }
+    }
+    out
+}
+
+priv fn timestamp_ns(entry: bloodpi.core.json.Value) -> i64 {
+    match get_str(entry, "timestamp") {
+        .Some(stamp) => try {
+            let parsed = std.time.parse_rfc3339(stamp)?
+            parsed.ns
+        } catch {
+            std.Malformed { .. } => 0i64,
+        },
+        .None => 0i64,
+    }
+}
+
+priv fn sort_children_by_time(nodes: Vec<bloodpi.core.json.Value>) -> Vec<bloodpi.core.json.Value> {
+    let remaining = nodes.clone()
+    let sorted: Vec<bloodpi.core.json.Value> = []
+    while remaining.len() > 0 {
+        let best: u64 = 0
+        let best_ns = timestamp_ns(remaining[0])
+        for i in 1..remaining.len() {
+            let candidate_ns = timestamp_ns(remaining[i])
+            if candidate_ns < best_ns {
+                best = i
+                best_ns = candidate_ns
+            }
+        }
+        sorted.push(remaining[best].clone())
+        let rest: Vec<bloodpi.core.json.Value> = []
+        for i in 0..remaining.len() {
+            if i != best {
+                rest.push(remaining[i].clone())
+            }
+        }
+        remaining = rest
+    }
+    sorted
+}
+
+priv fn tree_node(session: Session, entry: bloodpi.core.json.Value, depth: u64, max_depth: u64) -> bloodpi.core.json.Value {
+    let node = bloodpi.core.json.Object.new()
+    put(mut node, "entry", entry)
+    let raw_children: Vec<bloodpi.core.json.Value> = []
+    if depth <= max_depth {
+        let id = entry_id(entry) ?? ""
+        for i in 1..session.file_entries.len() {
+            let candidate = session.file_entries[i]
+            if get_str(candidate, "parentId") == .Some(id.clone()) && entry_id(candidate) != .Some(id.clone()) {
+                raw_children.push(candidate.clone())
+            }
+        }
+    }
+    let ordered = sort_children_by_time(raw_children)
+    let children: Vec<bloodpi.core.json.Value> = []
+    for i in 0..ordered.len() {
+        children.push(tree_node(session, ordered[i], depth + 1, max_depth))
+    }
+    put(mut node, "children", bloodpi.core.json.Value.Array(children))
+    let id = entry_id(entry) ?? ""
+    match Session.get_label(session, id) {
+        .Some(label) => put(mut node, "label", js(label)),
+        .None => (),
+    }
+    match Session.get_label_timestamp(session, id) {
+        .Some(stamp) => put(mut node, "labelTimestamp", js(stamp)),
+        .None => (),
+    }
+    bloodpi.core.json.Value.Object(node)
+}
+
+pub fn Session.tree(session: Session) -> Vec<bloodpi.core.json.Value> {
+    let roots: Vec<bloodpi.core.json.Value> = []
+    let max_depth = session.file_entries.len()
+    for i in 1..session.file_entries.len() {
+        let entry = session.file_entries[i]
+        let id = entry_id(entry) ?? ""
+        let is_root = match get_field(entry, "parentId") {
+            .Some(parent) => match parent.as_str() {
+                .Some(parent_id) => parent_id == id || !has_entry(session, parent_id),
+                .None => parent.as_null(),
+            },
+            .None => true,
+        }
+        if is_root {
+            roots.push(tree_node(session, entry, 0, max_depth))
+        }
+    }
+    roots
+}
+
+pub fn tree_json(session: Session) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Array(Session.tree(session))
+}
+
+// ---------------------------------------------------------------------------
+// Context projection
+// ---------------------------------------------------------------------------
+
+priv fn ms_number(entry: bloodpi.core.json.Value) -> bloodpi.core.json.Value {
+    let ms = timestamp_ns(entry) / 1_000_000
+    let out = std.bytes.Bytes.new()
+    out.push_i64(ms)
+    raw_num(out.into_str_lossy())
+}
+
+priv fn content_default(role: str) -> bloodpi.core.json.Value {
+    if role == "system" {
+        return js("")
+    }
+    if role == "user" || role == "assistant" || role == "toolResult" {
+        let empty: Vec<bloodpi.core.json.Value> = []
+        return bloodpi.core.json.Value.Array(empty)
+    }
+    bloodpi.core.json.Value.Null
+}
+
+pub fn session_entry_to_context_messages(entry: bloodpi.core.json.Value) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    let kind = type_of(entry) ?? ""
+    if kind == "message" {
+        match get_field(entry, "message") {
+            .Some(message) => {
+                let role = get_str(message, "role") ?? ""
+                let needs_default = match get_field(message, "content") {
+                    .Some(content) => content.as_null(),
+                    .None => true,
+                }
+                if needs_default {
+                    let fallback = content_default(role)
+                    if !fallback.as_null() {
+                        match value_object(message) {
+                            .Some(obj) => {
+                                out.push(bloodpi.core.json.Value.Object(object_with(obj, "content", fallback)))
+                                return out
+                            },
+                            .None => (),
+                        }
+                    }
+                }
+                out.push(message.clone())
+            },
+            .None => (),
+        }
+        return out
+    }
+    if kind == "custom_message" {
+        let obj = bloodpi.core.json.Object.new()
+        put(mut obj, "role", js("custom"))
+        put(mut obj, "customType", js(get_str(entry, "customType") ?? ""))
+        let content = match get_field(entry, "content") {
+            .Some(value) => {
+                if value.as_null() {
+                    let empty: Vec<bloodpi.core.json.Value> = []
+                    bloodpi.core.json.Value.Array(empty)
+                } else {
+                    value
+                }
+            },
+            .None => {
+                let empty: Vec<bloodpi.core.json.Value> = []
+                bloodpi.core.json.Value.Array(empty)
+            },
+        }
+        put(mut obj, "content", content)
+        match get_field(entry, "display") {
+            .Some(display) => put(mut obj, "display", display),
+            .None => (),
+        }
+        match get_field(entry, "details") {
+            .Some(details) => put(mut obj, "details", details),
+            .None => (),
+        }
+        put(mut obj, "timestamp", ms_number(entry))
+        out.push(bloodpi.core.json.Value.Object(obj))
+        return out
+    }
+    if kind == "branch_summary" {
+        match get_str(entry, "summary") {
+            .Some(summary) => {
+                if summary.len() > 0 {
+                    let obj = bloodpi.core.json.Object.new()
+                    put(mut obj, "role", js("branchSummary"))
+                    put(mut obj, "summary", js(summary))
+                    put(mut obj, "fromId", js(get_str(entry, "fromId") ?? ""))
+                    put(mut obj, "timestamp", ms_number(entry))
+                    out.push(bloodpi.core.json.Value.Object(obj))
+                }
+            },
+            .None => (),
+        }
+        return out
+    }
+    if kind == "compaction" {
+        let obj = bloodpi.core.json.Object.new()
+        put(mut obj, "role", js("compactionSummary"))
+        put(mut obj, "summary", js(get_str(entry, "summary") ?? ""))
+        put(mut obj, "tokensBefore", get_field(entry, "tokensBefore") ?? jnum(0))
+        put(mut obj, "timestamp", ms_number(entry))
+        match get_field(entry, "systemMessage") {
+            .Some(system) => {
+                if !system.as_null() {
+                    out.push(system)
+                }
+            },
+            .None => (),
+        }
+        out.push(bloodpi.core.json.Value.Object(obj))
+        return out
+    }
+    out
+}
+
+pub fn project_context_entry(entry: bloodpi.core.json.Value, edit: Option<bloodpi.core.json.Value>) -> Vec<bloodpi.core.json.Value> {
+    let messages = session_entry_to_context_messages(entry)
+    match edit {
+        .Some(edit_entry) => {
+            let replacement = get_field(edit_entry, "replacement") ?? bloodpi.core.json.Value.Null
+            if replacement.as_null() {
+                let empty: Vec<bloodpi.core.json.Value> = []
+                return empty
+            }
+            let replacement_content = get_field(replacement, "content") ?? bloodpi.core.json.Value.Null
+            let out: Vec<bloodpi.core.json.Value> = []
+            for i in 0..messages.len() {
+                let message = messages[i].clone()
+                let role = get_str(message, "role") ?? ""
+                if role == "user" || role == "assistant" || role == "toolResult" || role == "custom" {
+                    let content = if (role == "assistant" || role == "toolResult") && replacement_content.as_str().is_some() {
+                        let text = replacement_content.as_str() ?? ""
+                        let item = bloodpi.core.json.Object.new()
+                        put(mut item, "type", js("text"))
+                        put(mut item, "text", js(text))
+                        let items: Vec<bloodpi.core.json.Value> = []
+                        items.push(bloodpi.core.json.Value.Object(item))
+                        bloodpi.core.json.Value.Array(items)
+                    } else {
+                        replacement_content
+                    }
+                    match value_object(message) {
+                        .Some(obj) => out.push(bloodpi.core.json.Value.Object(object_with(obj, "content", content))),
+                        .None => out.push(message),
+                    }
+                } else {
+                    out.push(message)
+                }
+            }
+            return out
+        },
+        .None => messages,
+    }
+}
+
+pub fn build_context_entries_for_path(path: Vec<bloodpi.core.json.Value>) -> Vec<bloodpi.core.json.Value> {
+    let compaction_index: Option<u64> = .None
+    for i in 0..path.len() {
+        if is_type(path[i], "compaction") {
+            compaction_index = .Some(i)
+        }
+    }
+    match compaction_index {
+        .None => path,
+        .Some(index) => {
+            let out: Vec<bloodpi.core.json.Value> = []
+            let compaction = path[index].clone()
+            out.push(compaction.clone())
+            let first_kept = get_str(compaction, "firstKeptEntryId") ?? ""
+            let found = false
+            for i in 0..index {
+                let entry = path[i]
+                if entry_id(entry) == .Some(first_kept.clone()) {
+                    found = true
+                }
+                if found {
+                    let is_system_message = is_type(entry, "message") && match get_field(entry, "message") {
+                        .Some(message) => get_str(message, "role") == .Some("system"),
+                        .None => false,
+                    }
+                    if !is_system_message {
+                        out.push(entry.clone())
+                    }
+                }
+            }
+            for i in index + 1..path.len() {
+                out.push(path[i].clone())
+            }
+            out
+        },
+    }
+}
+
+pub fn Session.context_entries(session: Session, leaf_id: Option<str>) -> Vec<bloodpi.core.json.Value> {
+    let path = Session.branch(session, leaf_id)
+    build_context_entries_for_path(path)
+}
+
+pub struct ProjectedEntry {
+    pub source_entry: bloodpi.core.json.Value,
+    pub messages: Vec<bloodpi.core.json.Value>,
+}
+
+pub struct Projection {
+    pub entries: Vec<ProjectedEntry>,
+    pub messages: Vec<bloodpi.core.json.Value>,
+    pub thinking_level: str,
+    pub has_model: bool,
+    pub model_provider: str,
+    pub model_id: str,
+}
+
+pub struct Context {
+    pub messages: Vec<bloodpi.core.json.Value>,
+    pub thinking_level: str,
+    pub has_model: bool,
+    pub model_provider: str,
+    pub model_id: str,
+}
+
+priv fn latest_edit_for(entries: Vec<bloodpi.core.json.Value>, target_id: str) -> Option<bloodpi.core.json.Value> {
+    let found: Option<bloodpi.core.json.Value> = .None
+    for i in 0..entries.len() {
+        let entry = entries[i]
+        if is_type(entry, "context_edit") && get_str(entry, "targetId") == .Some(target_id.clone()) {
+            found = .Some(entry.clone())
+        }
+    }
+    found
+}
+
+pub fn build_projection_for_path(path: Vec<bloodpi.core.json.Value>) -> Projection {
+    let thinking: str = "off"
+    let has_model = false
+    let model_provider: str = ""
+    let model_id: str = ""
+    for i in 0..path.len() {
+        let entry = path[i]
+        let kind = type_of(entry) ?? ""
+        if kind == "thinking_level_change" {
+            match get_str(entry, "thinkingLevel") {
+                .Some(level) => thinking = level,
+                .None => (),
+            }
+        } else if kind == "model_change" {
+            has_model = true
+            model_provider = get_str(entry, "provider") ?? ""
+            model_id = get_str(entry, "modelId") ?? ""
+        } else if kind == "message" {
+            match get_field(entry, "message") {
+                .Some(message) => {
+                    if get_str(message, "role") == .Some("assistant") {
+                        has_model = true
+                        model_provider = get_str(message, "provider") ?? ""
+                        model_id = get_str(message, "model") ?? ""
+                    }
+                },
+                .None => (),
+            }
+        }
+    }
+    let context_entries = build_context_entries_for_path(path)
+    let projected: Vec<ProjectedEntry> = []
+    let messages: Vec<bloodpi.core.json.Value> = []
+    for i in 0..context_entries.len() {
+        let entry = context_entries[i].clone()
+        let entry_id_value = entry_id(entry) ?? ""
+        let edit = latest_edit_for(context_entries, entry_id_value)
+        let item_messages = if i > 0 && is_type(entry, "compaction") {
+            let empty: Vec<bloodpi.core.json.Value> = []
+            empty
+        } else {
+            project_context_entry(entry, edit)
+        }
+        for j in 0..item_messages.len() {
+            messages.push(item_messages[j].clone())
+        }
+        projected.push(ProjectedEntry { source_entry: entry, messages: item_messages })
+    }
+    Projection { entries: projected, messages: messages, thinking_level: thinking, has_model: has_model, model_provider: model_provider, model_id: model_id }
+}
+
+pub fn Session.projection(session: Session, leaf_id: Option<str>) -> Projection {
+    let path = Session.branch(session, leaf_id)
+    build_projection_for_path(path)
+}
+
+pub fn Session.context(session: Session, leaf_id: Option<str>) -> Context {
+    let projection = Session.projection(session, leaf_id)
+    Context {
+        messages: projection.messages,
+        thinking_level: projection.thinking_level,
+        has_model: projection.has_model,
+        model_provider: projection.model_provider,
+        model_id: projection.model_id,
+    }
+}
+
+pub fn projection_json(projection: Projection) -> bloodpi.core.json.Value {
+    let root = bloodpi.core.json.Object.new()
+    let entries_json: Vec<bloodpi.core.json.Value> = []
+    for i in 0..projection.entries.len() {
+        let item = projection.entries[i]
+        let obj = bloodpi.core.json.Object.new()
+        put(mut obj, "sourceEntry", item.source_entry)
+        put(mut obj, "messages", bloodpi.core.json.Value.Array(item.messages.clone()))
+        entries_json.push(bloodpi.core.json.Value.Object(obj))
+    }
+    put(mut root, "entries", bloodpi.core.json.Value.Array(entries_json))
+    put(mut root, "messages", bloodpi.core.json.Value.Array(projection.messages.clone()))
+    put(mut root, "thinkingLevel", js(projection.thinking_level))
+    let model = if projection.has_model {
+        let m = bloodpi.core.json.Object.new()
+        put(mut m, "provider", js(projection.model_provider))
+        put(mut m, "modelId", js(projection.model_id))
+        bloodpi.core.json.Value.Object(m)
+    } else {
+        bloodpi.core.json.Value.Null
+    }
+    put(mut root, "model", model)
+    bloodpi.core.json.Value.Object(root)
+}
+
+pub fn context_json(context: Context) -> bloodpi.core.json.Value {
+    let root = bloodpi.core.json.Object.new()
+    put(mut root, "messages", bloodpi.core.json.Value.Array(context.messages.clone()))
+    put(mut root, "thinkingLevel", js(context.thinking_level))
+    let model = if context.has_model {
+        let m = bloodpi.core.json.Object.new()
+        put(mut m, "provider", js(context.model_provider))
+        put(mut m, "modelId", js(context.model_id))
+        bloodpi.core.json.Value.Object(m)
+    } else {
+        bloodpi.core.json.Value.Null
+    }
+    put(mut root, "model", model)
+    bloodpi.core.json.Value.Object(root)
+}
+
+// ---------------------------------------------------------------------------
+// Forking and derived sessions
+// ---------------------------------------------------------------------------
+
+priv fn header_object(cwd: str, id: str, timestamp: str, parent_session: Option<str>) -> bloodpi.core.json.Value {
+    let header = bloodpi.core.json.Object.new()
+    put(mut header, "type", js("session"))
+    put(mut header, "version", jnum(CURRENT_SESSION_VERSION))
+    put(mut header, "id", js(id))
+    put(mut header, "timestamp", js(timestamp))
+    put(mut header, "cwd", js(cwd))
+    match parent_session {
+        .Some(path) => put(mut header, "parentSession", js(path)),
+        .None => (),
+    }
+    bloodpi.core.json.Value.Object(header)
+}
+
+priv fn file_timestamp(timestamp: str) -> str {
+    let colons = std.text.replace(timestamp, ":", "-")
+    std.text.replace(colons, ".", "-")
+}
+
+priv fn session_file_path(dir: str, id: str, timestamp: str) -> str fails { Error } {
+    let name = "${file_timestamp(timestamp)}_${id}.jsonl"
+    try {
+        bloodpi.core.fs.join_path(dir, name)?
+    } catch {
+        bloodpi.core.fs.Error { path: fs_path, detail, .. } => fail map_fs_error("join", fs_path, detail),
+    }
+}
+
+pub struct ForkRequest {
+    pub target_cwd: str,
+    pub target_dir: str,
+    pub new_id: str,
+    pub timestamp: str,
+}
+
+pub fn fork_from(source_path: str, request: ForkRequest) -> Session needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    let target_cwd = request.target_cwd
+    let target_dir = request.target_dir
+    let new_id = request.new_id
+    let timestamp = request.timestamp
+    let source_safe = safe_path(source_path, "fork")?
+    let source_present = fs_exists(source_safe)?
+    if !source_present {
+        fail err(.EmptySource, "Cannot fork: source session file is empty or invalid: ${source_safe}")
+    }
+    let source_text = fs_read_text(source_safe)?
+    let source_session = try {
+        parse_with_source(source_text, source_safe)?
+    } catch {
+        Error { kind, detail } => {
+            if kind == .InvalidHeader || kind == .MalformedJsonl || kind == .InvalidEntry || kind == .DuplicateId {
+                fail err(.EmptySource, "Cannot fork: source session file is empty or invalid: ${source_safe}")
+            }
+            fail Error { kind: kind, detail: detail }
+        },
+    }
+    let target_cwd_safe = safe_path(target_cwd, "fork")?
+    let target_dir_safe = safe_path(target_dir, "fork")?
+    let chosen_id = if new_id.len() > 0 {
+        assert_valid_session_id(new_id)?
+        new_id.clone()
+    } else {
+        let uuid = try {
+            std.Uuid.v7()?
+        } catch {
+            std.os.Errno { .. } => fail err(.Io, "session id generation failed: random source unavailable"),
+        }
+        uuid.text()
+    }
+    let chosen_ts = if timestamp.len() > 0 { timestamp.clone() } else { iso_now() }
+    fs_make_dir_all(target_dir_safe)?
+    let target_path = session_file_path(target_dir_safe, chosen_id, chosen_ts)?
+    let entries: Vec<bloodpi.core.json.Value> = []
+    entries.push(header_object(target_cwd_safe, chosen_id, chosen_ts, .Some(source_safe)))
+    let leaf: Option<str> = .None
+    for i in 1..source_session.file_entries.len() {
+        let entry = source_session.file_entries[i].clone()
+        if !is_type(entry, "session") {
+            match entry_id(entry) {
+                .Some(id) => leaf = .Some(id),
+                .None => (),
+            }
+            entries.push(entry)
+        }
+    }
+    let payload = bloodpi.core.jsonl.stringify(entries)
+    fs_write_durable(target_path, payload)?
+    Session {
+        file_entries: entries,
+        session_id: chosen_id,
+        cwd: target_cwd_safe,
+        session_file: target_path,
+        leaf_id: leaf,
+        clock_timestamp: "",
+        id_seed: "",
+        clock_counter: 0,
+        migrated: false,
+        flushed: true,
+    }
+}
+
+pub struct ActiveLabel {
+    pub target_id: str,
+    pub label: str,
+    pub timestamp: str,
+}
+
+priv fn active_labels(session: Session) -> Vec<ActiveLabel> {
+    let out: Vec<ActiveLabel> = []
+    for i in 1..session.file_entries.len() {
+        let entry = session.file_entries[i]
+        if !is_type(entry, "label") {
+            continue
+        }
+        let target = get_str(entry, "targetId") ?? ""
+        let label_value = get_str(entry, "label") ?? ""
+        let stamp = get_str(entry, "timestamp") ?? ""
+        let existing: Option<u64> = .None
+        for j in 0..out.len() {
+            if out[j].target_id == target {
+                existing = .Some(j)
+                break
+            }
+        }
+        if label_value.len() > 0 {
+            match existing {
+                .Some(index) => {
+                    out[index].label = label_value
+                    out[index].timestamp = stamp
+                },
+                .None => out.push(ActiveLabel { target_id: target, label: label_value, timestamp: stamp }),
+            }
+        } else {
+            match existing {
+                .Some(index) => {
+                    let rest: Vec<ActiveLabel> = []
+                    for j in 0..out.len() {
+                        if j != index {
+                            rest.push(ActiveLabel { target_id: out[j].target_id.clone(), label: out[j].label.clone(), timestamp: out[j].timestamp.clone() })
+                        }
+                    }
+                    out = rest
+                },
+                .None => (),
+            }
+        }
+    }
+    out
+}
+
+
+priv fn next_branched_label_id(session_id: str, start_counter: u64, entries: Vec<bloodpi.core.json.Value>) -> str {
+    let attempt: u64 = start_counter
+    let attempt_number: u64 = 0
+    let chosen: str = ""
+    while attempt_number < 1000 {
+        let candidate = deterministic_id("branched:${session_id}", attempt)
+        if !contains_entry_id(entries, candidate) {
+            chosen = candidate
+            break
+        }
+        attempt = attempt + 1
+        attempt_number = attempt_number + 1
+    }
+    chosen
+}
+
+priv fn contains_entry_id(entries: Vec<bloodpi.core.json.Value>, id: str) -> bool {
+    for i in 1..entries.len() {
+        if entry_id(entries[i]) == .Some(id.clone()) {
+            return true
+        }
+    }
+    false
+}
+
+pub struct BranchRequest {
+    pub new_id: str,
+    pub timestamp: str,
+    pub target_dir: str,
+}
+
+pub fn create_branched_session(session: Session, leaf_id: str, request: BranchRequest) -> Session needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    let new_id = request.new_id
+    let timestamp = request.timestamp
+    let target_dir = request.target_dir
+    let path = Session.branch(session, .Some(leaf_id.clone()))
+    if path.len() == 0 {
+        fail err(.EntryNotFound, "Entry ${leaf_id} not found")
+    }
+    let chosen_id = if new_id.len() > 0 {
+        assert_valid_session_id(new_id)?
+        new_id.clone()
+    } else {
+        let uuid = try {
+            std.Uuid.v7()?
+        } catch {
+            std.os.Errno { .. } => fail err(.Io, "session id generation failed: random source unavailable"),
+        }
+        uuid.text()
+    }
+    let chosen_ts = if timestamp.len() > 0 { timestamp.clone() } else { iso_now() }
+    let target_dir_safe = safe_path(target_dir, "branched session")?
+    fs_make_dir_all(target_dir_safe)?
+    let target_path = session_file_path(target_dir_safe, chosen_id, chosen_ts)?
+    let entries: Vec<bloodpi.core.json.Value> = []
+    entries.push(header_object(session.cwd.clone(), chosen_id.clone(), chosen_ts.clone(), if session.session_file.len() > 0 { .Some(session.session_file.clone()) } else { .None }))
+    let previous_parent: Option<str> = .None
+    let pending_labels: Vec<str> = []
+    let label_ids: Vec<str> = []
+    let label_replacements: Vec<str> = []
+    let leaf: Option<str> = .None
+    for i in 0..path.len() {
+        let entry = path[i].clone()
+        if is_type(entry, "label") {
+            match entry_id(entry) {
+                .Some(id) => pending_labels.push(id),
+                .None => (),
+            }
+            continue
+        }
+        let current_id = entry_id(entry) ?? ""
+        for j in 0..pending_labels.len() {
+            label_ids.push(pending_labels[j].clone())
+            label_replacements.push(current_id.clone())
+        }
+        pending_labels = []
+        match value_object(entry) {
+            .Some(obj) => {
+                let reparented = object_with(obj, "parentId", parent_json(previous_parent))
+                if is_type(entry, "compaction") {
+                    let original_kept = get_str(entry, "firstKeptEntryId") ?? ""
+                    let mapped = if original_kept == current_id {
+                        original_kept.clone()
+                    } else {
+                        lookup_label_replacement(original_kept, label_ids, label_replacements)
+                    }
+                    let adjusted = object_with(reparented, "firstKeptEntryId", js(mapped))
+                    entries.push(bloodpi.core.json.Value.Object(adjusted))
+                } else {
+                    entries.push(bloodpi.core.json.Value.Object(reparented))
+                }
+            },
+            .None => entries.push(entry),
+        }
+        leaf = .Some(current_id.clone())
+        previous_parent = .Some(current_id)
+    }
+    // Recreate resolved labels for retained entries (reference createBranchedSession).
+    let retained_ids: Vec<str> = []
+    for i in 1..entries.len() {
+        match entry_id(entries[i]) {
+            .Some(id) => retained_ids.push(id),
+            .None => (),
+        }
+    }
+    let labels = active_labels(session)
+    let label_counter: u64 = 0
+    for i in 0..labels.len() {
+        let item = labels[i].clone()
+        let target_on_path = vec_contains(retained_ids, item.target_id)
+        if !target_on_path {
+            continue
+        }
+        let label_id = next_branched_label_id(chosen_id, label_counter, entries)
+        label_counter = label_counter + 1
+        let obj = base_object("label", label_id, leaf, item.timestamp)
+        put(mut obj, "targetId", js(item.target_id))
+        put(mut obj, "label", js(item.label))
+        entries.push(bloodpi.core.json.Value.Object(obj))
+        leaf = .Some(label_id)
+    }
+    let payload = bloodpi.core.jsonl.stringify(entries)
+    fs_write_durable(target_path, payload)?
+    Session {
+        file_entries: entries,
+        session_id: chosen_id,
+        cwd: session.cwd.clone(),
+        session_file: target_path,
+        leaf_id: leaf,
+        clock_timestamp: "",
+        id_seed: "",
+        clock_counter: 0,
+        migrated: false,
+        flushed: true,
+    }
+}
+
+priv fn lookup_label_replacement(id: str, label_ids: Vec<str>, replacements: Vec<str>) -> str {
+    for i in 0..label_ids.len() {
+        if label_ids[i] == id {
+            return replacements[i].clone()
+        }
+    }
+    id.clone()
+}
+
+// ---------------------------------------------------------------------------
+// Session discovery helpers
+// ---------------------------------------------------------------------------
+
+pub fn read_session_header(path: str) -> Option<bloodpi.core.json.Value> needs { std.sys.Fs } {
+    let result: Option<bloodpi.core.json.Value> = .None
+    let safe = try {
+        safe_path(path, "read header")?
+    } catch {
+        Error { .. } => return .None,
+    }
+    let text = try {
+        fs_read_text(safe)?
+    } catch {
+        Error { .. } => return .None,
+    }
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= text.len() {
+        let at_end = i == text.len()
+        if at_end || text.byte(i) == 10 {
+            if i > start {
+                let raw = text[start..i].clone()
+                let line = if raw.len() > 0 && raw.byte(raw.len() - 1) == 13 { raw[0..raw.len() - 1].clone() } else { raw }
+                if line.trim().len() > 0 {
+                    let parsed: Option<bloodpi.core.json.Value> = try {
+                        .Some(bloodpi.core.json.parse(line)?)
+                    } catch {
+                        bloodpi.core.json.Error { .. } => .None,
+                    }
+                    match parsed {
+                        .Some(value) => {
+                            if is_type(value, "session") && entry_id(value).is_some() {
+                                result = .Some(value)
+                                break
+                            }
+                        },
+                        .None => (),
+                    }
+                }
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    result
+}
+
+pub fn find_most_recent_session(session_dir: str, cwd: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let safe_dir = try {
+        safe_path(session_dir, "find recent")?
+    } catch {
+        Error { .. } => return .None,
+    }
+    let files = try {
+        fs_list_dir(safe_dir)?
+    } catch {
+        Error { .. } => return .None,
+    }
+    let best_path: str = ""
+    let best_time: i64 = -1
+    let normalized_cwd_value: Option<str> = match cwd {
+        .Some(value) => try {
+            .Some(safe_path(value, "find recent cwd")?)
+        } catch {
+            Error { .. } => .None,
+        },
+        .None => .None,
+    }
+    let normalized_cwd: str = normalized_cwd_value ?? ""
+    let filter_cwd = cwd.is_some() && normalized_cwd.len() > 0
+    for i in 0..files.len() {
+        let name = files[i].clone()
+        if !name.ends_with(".jsonl") {
+            continue
+        }
+        let path_value: Option<str> = try {
+            .Some(bloodpi.core.fs.join_path(safe_dir, name)?)
+        } catch {
+            bloodpi.core.fs.Error { .. } => .None,
+        }
+        let path: str = match path_value {
+            .Some(value) => value,
+            .None => continue,
+        }
+        if path.len() == 0 {
+            continue
+        }
+        match read_session_header(path) {
+            .Some(header) => {
+                let cwd_value = get_str(header, "cwd") ?? ""
+                let matches_cwd = if !filter_cwd {
+                    true
+                } else {
+                    let normalized_value_opt: Option<str> = try {
+                        .Some(safe_path(cwd_value, "find recent header cwd")?)
+                    } catch {
+                        Error { .. } => .None,
+                    }
+                    let normalized_value: str = normalized_value_opt ?? ""
+                    normalized_value == normalized_cwd
+                }
+                if matches_cwd {
+                    let mtime = try {
+                        let stat = std.sys.Fs.stat(path)?
+                        stat.modified.ns
+                    } catch {
+                        std.sys.IoError { .. } => -1i64,
+                    }
+                    if mtime > best_time || (mtime == best_time && path > best_path) {
+                        best_time = mtime
+                        best_path = path
+                    }
+                }
+            },
+            .None => (),
+        }
+    }
+    if best_path.len() > 0 {
+        return .Some(best_path)
+    }
+    .None
+}

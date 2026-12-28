@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"sess-legacy","timestamp":"2025-01-02T03:04:05.678Z","cwd":"/legacy/cwd"}
+{"type":"model_change","timestamp":"2025-01-02T03:04:05.700Z","provider":"legacy","modelId":"legacy-model","id":"c8213f78","parentId":null}
+{"type":"thinking_level_change","timestamp":"2025-01-02T03:04:05.701Z","thinkingLevel":"off","id":"c8214078","parentId":"c8213f78"}
+{"type":"message","timestamp":"2025-01-02T03:04:05.702Z","message":{"role":"user","content":"old cwd"},"id":"c8214178","parentId":"c8214078"}
+{"type":"compaction","timestamp":"2025-01-02T03:04:05.703Z","summary":"old summary","tokensBefore":100,"id":"c8214278","parentId":"c8214178","firstKeptEntryId":"c8213f78"}
+{"type":"message","timestamp":"2025-01-02T03:04:05.704Z","message":{"role":"assistant","content":"old reply"},"id":"c8214378","parentId":"c8214278"}

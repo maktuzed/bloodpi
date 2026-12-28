@@ -1,0 +1,3 @@
+{"type":"session","version":2,"id":"sess-v2","timestamp":"2025-01-02T03:04:05.678Z","cwd":"/legacy/v2"}
+{"type":"message","id":"b1000001","parentId":null,"timestamp":"2025-01-02T03:04:05.800Z","message":{"role":"hookMessage","content":"from hook","timestamp":1735787045800}}
+{"type":"message","id":"b1000002","parentId":"b1000001","timestamp":"2025-01-02T03:04:05.801Z","message":{"role":"user","content":"hello"}}
