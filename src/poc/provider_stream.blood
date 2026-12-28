@@ -1,0 +1,484 @@
+namespace bloodpi.poc.provider_stream
+
+// Runnable proof that Blood drives a TLS HTTP/1.1 request, incrementally parses
+// SSE frames and OpenAI-compatible provider chunks (content, tool-call deltas,
+// usage), and turns abort/disconnect/truncation into terminal errors while
+// closing the transport child.
+
+pub struct Options {
+    pub case: str,
+    pub host: str,
+    pub server_name: str,
+    pub port: u16,
+    pub ca_file: str,
+    pub marker: str,
+    pub timeout_ms: u64,
+    pub abort_after: u64,
+}
+
+pub fn Options.new(case: str, host: str, port: u16, ca_file: str) -> Options {
+    Options {
+        case: case.clone(),
+        host: host.clone(),
+        server_name: "localhost",
+        port: port,
+        ca_file: ca_file.clone(),
+        marker: "poc-fixture",
+        timeout_ms: 5_000,
+        abort_after: if case == "abort" { 1 } else { 0 },
+    }
+}
+
+pub struct Outcome {
+    pub exit_code: u8,
+    pub terminal: str,
+    pub class: str,
+    pub error: str,
+    pub output_json: str,
+    pub transport_pid: u32,
+    pub event_count: u64,
+    pub content: str,
+    pub tool_arguments: str,
+    pub usage_total: str,
+}
+
+priv struct ToolCall {
+    index: u64,
+    id: str,
+    name: str,
+    arguments: str,
+}
+
+priv struct StreamSummary {
+    content: str,
+    tool_calls: Vec<ToolCall>,
+    usage_prompt: str,
+    usage_completion: str,
+    usage_total: str,
+    usage_seen: bool,
+    done_seen: bool,
+}
+
+priv struct ChunkError {
+    detail: str,
+}
+
+priv fn chunk_error(detail: str) -> ChunkError {
+    ChunkError { detail: detail.clone() }
+}
+
+priv fn summary_new() -> StreamSummary {
+    StreamSummary {
+        content: "",
+        tool_calls: [],
+        usage_prompt: "",
+        usage_completion: "",
+        usage_total: "",
+        usage_seen: false,
+        done_seen: false,
+    }
+}
+
+priv fn num_value(raw: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: raw.clone() })
+}
+
+priv fn event_value(ev: bloodpi.core.sse.Event) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "data", bloodpi.core.json.Value.String(ev.data.clone()))
+    bloodpi.core.json.Object.push(mut obj, "event", bloodpi.core.json.Value.String(ev.event.clone()))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+priv fn events_value(events: Vec<bloodpi.core.sse.Event>) -> bloodpi.core.json.Value {
+    let arr: Vec<bloodpi.core.json.Value> = []
+    for ev in events {
+        arr.push(event_value(ev))
+    }
+    bloodpi.core.json.Value.Array(arr)
+}
+
+priv fn tool_calls_value(calls: Vec<ToolCall>) -> bloodpi.core.json.Value {
+    let arr: Vec<bloodpi.core.json.Value> = []
+    for call in calls {
+        let obj = bloodpi.core.json.Object.new()
+        bloodpi.core.json.Object.push(mut obj, "arguments", bloodpi.core.json.Value.String(call.arguments.clone()))
+        bloodpi.core.json.Object.push(mut obj, "id", bloodpi.core.json.Value.String(call.id.clone()))
+        bloodpi.core.json.Object.push(mut obj, "name", bloodpi.core.json.Value.String(call.name.clone()))
+        arr.push(bloodpi.core.json.Value.Object(obj))
+    }
+    bloodpi.core.json.Value.Array(arr)
+}
+
+priv fn usage_value(prompt: str, completion: str, total: str) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "completion_tokens", num_value(completion))
+    bloodpi.core.json.Object.push(mut obj, "prompt_tokens", num_value(prompt))
+    bloodpi.core.json.Object.push(mut obj, "total_tokens", num_value(total))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+priv fn complete_outcome(pid: u32, events: Vec<bloodpi.core.sse.Event>, summary: StreamSummary) -> Outcome {
+    let root = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut root, "content", bloodpi.core.json.Value.String(summary.content.clone()))
+    bloodpi.core.json.Object.push(mut root, "events", events_value(events))
+    bloodpi.core.json.Object.push(mut root, "exit_code", num_value("0"))
+    bloodpi.core.json.Object.push(mut root, "terminal", bloodpi.core.json.Value.String("complete"))
+    bloodpi.core.json.Object.push(mut root, "tool_calls", tool_calls_value(summary.tool_calls))
+    bloodpi.core.json.Object.push(mut root, "usage", usage_value(summary.usage_prompt, summary.usage_completion, summary.usage_total))
+    Outcome {
+        exit_code: 0,
+        terminal: "complete",
+        class: "complete",
+        error: "",
+        output_json: bloodpi.core.json.stringify(bloodpi.core.json.Value.Object(root)),
+        transport_pid: pid,
+        event_count: events.len(),
+        content: summary.content.clone(),
+        tool_arguments: first_tool_arguments(summary.tool_calls),
+        usage_total: summary.usage_total.clone(),
+    }
+}
+
+priv fn first_tool_arguments(calls: Vec<ToolCall>) -> str {
+    if calls.len() == 0 {
+        return ""
+    }
+    calls[0].arguments.clone()
+}
+
+priv fn failure_outcome(pid: u32, terminal: str, class: str, error: str, events: Vec<bloodpi.core.sse.Event>) -> Outcome {
+    let root = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut root, "class", bloodpi.core.json.Value.String(class.clone()))
+    bloodpi.core.json.Object.push(mut root, "error", bloodpi.core.json.Value.String(error.clone()))
+    bloodpi.core.json.Object.push(mut root, "events", events_value(events))
+    bloodpi.core.json.Object.push(mut root, "exit_code", num_value("2"))
+    bloodpi.core.json.Object.push(mut root, "terminal", bloodpi.core.json.Value.String(terminal.clone()))
+    Outcome {
+        exit_code: 2,
+        terminal: terminal.clone(),
+        class: class.clone(),
+        error: error.clone(),
+        output_json: bloodpi.core.json.stringify(bloodpi.core.json.Value.Object(root)),
+        transport_pid: pid,
+        event_count: events.len(),
+        content: "",
+        tool_arguments: "",
+        usage_total: "",
+    }
+}
+
+priv fn string_field(v: bloodpi.core.json.Value, key: str) -> str {
+    match v.get(key) {
+        .Some(found) => match found.as_str() {
+            .Some(s) => s,
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+priv fn opt_string_field(v: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match v.get(key) {
+        .Some(found) => found.as_str(),
+        .None => .None,
+    }
+}
+
+priv fn number_field(v: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match v.get(key) {
+        .Some(found) => found.as_number_text(),
+        .None => .None,
+    }
+}
+
+priv fn parse_index(raw: str) -> u64 {
+    try {
+        std.text.parse_u64(raw)?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+priv fn update_tool_call(mut summary: StreamSummary, delta_val: bloodpi.core.json.Value) {
+    let calls = match delta_val.get("tool_calls") {
+        .Some(found) => match found.as_array() {
+            .Some(arr) => arr,
+            .None => return,
+        },
+        .None => return,
+    }
+    for tc in calls {
+        let idx = match number_field(tc, "index") {
+            .Some(raw) => parse_index(raw),
+            .None => 0,
+        }
+        let id = string_field(tc, "id")
+        let fname = match tc.get("function") {
+            .Some(fn_val) => string_field(fn_val, "name"),
+            .None => "",
+        }
+        let fargs = match tc.get("function") {
+            .Some(fn_val) => string_field(fn_val, "arguments"),
+            .None => "",
+        }
+        let found = false
+        let i = 0
+        while i < summary.tool_calls.len() {
+            if summary.tool_calls[i].index == idx {
+                if id.len() > 0 {
+                    summary.tool_calls[i].id = id.clone()
+                }
+                if fname.len() > 0 {
+                    summary.tool_calls[i].name = fname.clone()
+                }
+                if fargs.len() > 0 {
+                    summary.tool_calls[i].arguments.push(fargs)
+                }
+                found = true
+                break
+            }
+            i += 1
+        }
+        if !found {
+            summary.tool_calls.push(ToolCall {
+                index: idx,
+                id: id,
+                name: fname,
+                arguments: fargs,
+            })
+        }
+    }
+}
+
+priv fn process_chunk(mut summary: StreamSummary, data: str) fails { ChunkError } {
+    if data == "[DONE]" {
+        summary.done_seen = true
+        return
+    }
+    let parsed = try {
+        bloodpi.core.json.parse(data)?
+    } catch {
+        bloodpi.core.json.Error { .. } => fail chunk_error("malformed JSON provider chunk"),
+    }
+    match parsed.get("usage") {
+        .Some(uval) => {
+            let prompt = number_field(uval, "prompt_tokens") ?? ""
+            let completion = number_field(uval, "completion_tokens") ?? ""
+            let total = number_field(uval, "total_tokens") ?? ""
+            if prompt.len() > 0 && completion.len() > 0 && total.len() > 0 {
+                summary.usage_prompt = prompt
+                summary.usage_completion = completion
+                summary.usage_total = total
+                summary.usage_seen = true
+            }
+        },
+        .None => (),
+    }
+    let choices = match parsed.get("choices") {
+        .Some(cval) => cval.as_array() ?? [],
+        .None => [],
+    }
+    for choice in choices {
+        let delta = match choice.get("delta") {
+            .Some(dval) => dval,
+            .None => continue,
+        }
+        match opt_string_field(delta, "content") {
+            .Some(content) => summary.content.push(content),
+            .None => (),
+        }
+        update_tool_call(mut summary, delta)
+    }
+}
+
+priv fn sse_terminal(kind: bloodpi.core.sse.ErrorKind) -> str {
+    match kind {
+        .Incomplete => "incomplete-stream",
+        .Malformed => "malformed-stream",
+    }
+}
+
+priv fn run_request(mut conn: bloodpi.core.tls.Connection, options: Options) -> Outcome {
+    let pid = bloodpi.core.tls.pid(conn)
+    let request = bloodpi.core.http.Request.new("POST", "/v1/chat/completions", "localhost")
+    bloodpi.core.http.Request.header(mut request, "Content-Type", "application/json")
+    bloodpi.core.http.Request.header(mut request, "Accept", "text/event-stream")
+    bloodpi.core.http.Request.header(mut request, "X-Poc-Marker", options.marker)
+    request.body = "{\"model\":\"mock-1\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}"
+    let exchange_result = try {
+        bloodpi.core.http.send_request(mut conn, request, options.timeout_ms)?
+    }
+    let exchange = match exchange_result {
+        .Ok(value) => value,
+        .Err(e) => return failure_outcome(pid, bloodpi.core.http.ErrorKind.terminal(e.kind), bloodpi.core.http.ErrorKind.class(e.kind), bloodpi.core.http.Error.format(e), []),
+    }
+    let mut_state = exchange.state
+    let parser = bloodpi.core.sse.Parser.new()
+    let events: Vec<bloodpi.core.sse.Event> = []
+    let summary = summary_new()
+    let chunk = std.bytes.Bytes.new()
+    let processed: u64 = 0
+    loop {
+        let step = bloodpi.core.http.next_body(mut conn, mut mut_state, options.timeout_ms, mut chunk) catch {
+            bloodpi.core.http.Error { kind, operation, detail } => {
+                let e = bloodpi.core.http.Error { kind: kind, operation: operation, detail: detail }
+                return failure_outcome(pid, bloodpi.core.http.ErrorKind.terminal(kind), bloodpi.core.http.ErrorKind.class(kind), bloodpi.core.http.Error.format(e), events)
+            },
+        }
+        match step {
+            .End => break,
+            .Data(_) => {
+                let bytes = std.bytes.Bytes.view_range(chunk, 0, chunk.len())
+                let _ = bloodpi.core.sse.feed_bytes(mut parser, bytes, mut events) catch {
+                    bloodpi.core.sse.Error { kind, detail } => {
+                        let e = bloodpi.core.sse.Error { kind: kind, detail: detail }
+                        return failure_outcome(pid, sse_terminal(kind), bloodpi.core.sse.ErrorKind.class(kind), bloodpi.core.sse.Error.format(e), events)
+                    },
+                }
+                std.bytes.Bytes.clear(mut chunk)
+                while processed < events.len() {
+                    let data = events[processed].data.clone()
+                    process_chunk(mut summary, data) catch {
+                        ChunkError { detail } => {
+                            return failure_outcome(pid, "malformed-stream", "malformed-stream", detail, events)
+                        },
+                    }
+                    processed += 1
+                }
+                if options.abort_after > 0 && processed >= options.abort_after {
+                    return failure_outcome(pid, "aborted", "abort", "caller aborted stream after ${processed} events", events)
+                }
+            },
+        }
+    }
+    let finished = try {
+        bloodpi.core.sse.finish(mut parser)?
+    }
+    match finished {
+        .Err(e) => return failure_outcome(pid, sse_terminal(e.kind), bloodpi.core.sse.ErrorKind.class(e.kind), bloodpi.core.sse.Error.format(e), events),
+        .Ok(_) => (),
+    }
+    if !summary.done_seen {
+        return failure_outcome(pid, "incomplete-stream", "incomplete-stream", "SSE stream ended without [DONE] frame", events)
+    }
+    if !summary.usage_seen {
+        return failure_outcome(pid, "incomplete-stream", "incomplete-stream", "provider stream ended without usage", events)
+    }
+    complete_outcome(pid, events, summary)
+}
+
+pub fn execute(options: Options) -> Outcome needs { std.sys.Process } {
+    let tls_options = bloodpi.core.tls.Options.new(options.host, options.port, options.ca_file)
+    tls_options.server_name = options.server_name.clone()
+    tls_options.timeout_ms = options.timeout_ms
+    let connect_result = try {
+        bloodpi.core.tls.connect(tls_options)?
+    }
+    let conn = match connect_result {
+        .Err(e) => return failure_outcome(0, "tls-error", bloodpi.core.tls.ErrorKind.class(e.kind), bloodpi.core.tls.Error.format(e), []),
+        .Ok(conn) => conn,
+    }
+    let outcome = run_request(mut conn, options)
+    bloodpi.core.tls.close(move conn)
+    outcome
+}
+
+priv fn parse_u16_arg(raw: str) -> u16 {
+    let value: u64 = try {
+        std.text.parse_u64(raw)?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+    if value == 0 || value > 65535 {
+        return 0
+    }
+    value.to_u16()
+}
+
+priv fn parse_u64_arg(raw: str) -> u64 {
+    try {
+        std.text.parse_u64(raw)?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let case = "complete"
+        let host = "127.0.0.1"
+        let server_name = "localhost"
+        let port: u16 = 0
+        let ca_file = ""
+        let marker = "poc-fixture"
+        let timeout_ms: u64 = 5_000
+        let abort_after: u64 = 0
+        let i = 0
+        while i < args.len() {
+            let arg = args[i]
+            if arg == "--case" && i + 1 < args.len() {
+                case = args[i + 1].clone()
+                i += 2
+                continue
+            }
+            if arg == "--host" && i + 1 < args.len() {
+                host = args[i + 1].clone()
+                i += 2
+                continue
+            }
+            if arg == "--server-name" && i + 1 < args.len() {
+                server_name = args[i + 1].clone()
+                i += 2
+                continue
+            }
+            if arg == "--port" && i + 1 < args.len() {
+                port = parse_u16_arg(args[i + 1])
+                i += 2
+                continue
+            }
+            if arg == "--ca" && i + 1 < args.len() {
+                ca_file = args[i + 1].clone()
+                i += 2
+                continue
+            }
+            if arg == "--marker" && i + 1 < args.len() {
+                marker = args[i + 1].clone()
+                i += 2
+                continue
+            }
+            if arg == "--timeout-ms" && i + 1 < args.len() {
+                timeout_ms = parse_u64_arg(args[i + 1])
+                i += 2
+                continue
+            }
+            if arg == "--abort-after" && i + 1 < args.len() {
+                abort_after = parse_u64_arg(args[i + 1])
+                i += 2
+                continue
+            }
+            i += 1
+        }
+        if port == 0 || ca_file.len() == 0 {
+            let out = "{\"class\":\"invalid-options\",\"error\":\"--port and --ca are required\",\"events\":[],\"exit_code\":2,\"terminal\":\"invalid-options\"}\n"
+            std.sys.Stdio.write_out(out) catch {
+                std.sys.IoError { .. } => return 2,
+            }
+            return 2
+        }
+        let options = Options.new(case, host, port, ca_file)
+        options.server_name = server_name
+        options.marker = marker
+        options.timeout_ms = timeout_ms
+        options.abort_after = abort_after
+        let outcome = execute(options)
+        std.sys.Stdio.write_out("${outcome.output_json}\n") catch {
+            std.sys.IoError { .. } => return 2,
+        }
+        outcome.exit_code
+    }
+}

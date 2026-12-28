@@ -32,7 +32,7 @@ Triage: epic — 40 leaf tasks in five stages, cross-system compatibility contra
 
 - [x] 07 Implement Blood runtime primitives: JSON, filesystem, process and redacted logging -- `tasks/07-runtime-primitives.md` -- G06 -> G07 -- `scenarios/07-runtime-primitives.feature`
   Bad paths: Malformed JSON accepted or crashes; Subprocess secrets leak into logs (`TZ.md FR-17; NFR-02, NFR-06, NFR-08`).
-- [ ] 08 PoC: Blood HTTP/TLS/SSE streaming to a mock OpenAI-compatible provider -- `tasks/08-poc-http-tls-sse.md` -- G07 -> G08 -- `scenarios/08-poc-http-tls-sse.feature`
+- [x] 08 PoC: Blood HTTP/TLS/SSE streaming to a mock OpenAI-compatible provider -- `tasks/08-poc-http-tls-sse.md` -- G07 -> G08 -- `scenarios/08-poc-http-tls-sse.feature`
   Bad paths: Truncated TLS or SSE frame accepted; Abort or disconnect leaks a process or hangs (`TZ.md FR-07, FR-17; NFR-02, NFR-03, NFR-04, NFR-08`).
 - [ ] 09 Implement the session model, JSONL parser/writer, migrations and branch tree -- `tasks/09-session-store.md` -- G08 -> G09 -- `scenarios/09-session-store.feature`
   Bad paths: Partial write on crash or ENOSPC; Malformed or legacy session is dropped silently (`TZ.md FR-04, FR-18; NFR-05, NFR-01, NFR-10`).

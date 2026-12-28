@@ -1,0 +1,314 @@
+namespace bloodpi.core.tls
+
+// TLS transport for the Blood core. A Blood-owned child process provides the TLS 1.3
+// record layer over loopback or real sockets; all HTTP framing, SSE parsing and stream
+// lifecycle decisions remain in Blood. The child is always explicitly closed/aborted.
+
+const MAX_TIMEOUT_MS: u64 = 3_600_000
+const EOF_GRACE_NS: u64 = 20_000_000
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidOptions,
+    SpawnFailed,
+    Tls,
+    TimedOut,
+    Disconnected,
+    Io,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidOptions => "invalid-options",
+        .SpawnFailed => "spawn-failed",
+        .Tls => "tls-error",
+        .TimedOut => "timeout",
+        .Disconnected => "disconnected",
+        .Io => "io-error",
+    }
+}
+
+pub fn ErrorKind.class(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidOptions | .SpawnFailed => "transport-setup",
+        .Tls => "tls",
+        .TimedOut => "timeout",
+        .Disconnected => "incomplete-stream",
+        .Io => "io",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub operation: str,
+    pub detail: str,
+}
+
+pub fn Error.format(e: Error) -> str {
+    "tls error ${e.kind.label()} (${e.operation}) [${e.kind.class()}]: ${e.detail}"
+}
+
+pub struct Options {
+    pub host: str,
+    pub port: u16,
+    pub server_name: str,
+    pub ca_file: str,
+    pub timeout_ms: u64,
+    pub openssl: str,
+}
+
+pub fn Options.new(host: str, port: u16, ca_file: str) -> Options {
+    Options {
+        host: host.clone(),
+        port: port,
+        server_name: host.clone(),
+        ca_file: ca_file.clone(),
+        timeout_ms: 30_000,
+        openssl: "openssl",
+    }
+}
+
+pub struct Connection {
+    child: std.sys.IoChild,
+    pid: u32,
+    received: u64,
+    exited: bool,
+}
+
+priv fn err(kind: ErrorKind, operation: str, detail: str) -> Error {
+    Error { kind: kind, operation: operation.clone(), detail: detail.clone() }
+}
+
+priv fn valid_arg_text(text: str, label: str, operation: str) -> () fails { Error } {
+    if text.len() == 0 {
+        fail err(.InvalidOptions, operation, "${label} is empty")
+    }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 0 {
+            fail err(.InvalidOptions, operation, "${label} contains NUL byte")
+        }
+        if b < 32 || b == 127 {
+            fail err(.InvalidOptions, operation, "${label} contains control character")
+        }
+        if b == 32 || b == 9 {
+            fail err(.InvalidOptions, operation, "${label} contains whitespace")
+        }
+    }
+    if text.byte(0) == 45 {
+        fail err(.InvalidOptions, operation, "${label} must not start with '-'")
+    }
+}
+
+priv fn validate(options: Options) -> () fails { Error } {
+    valid_arg_text(options.host, "host", "connect")?
+    if options.port == 0 {
+        fail err(.InvalidOptions, "connect", "port is zero")
+    }
+    valid_arg_text(options.server_name, "server_name", "connect")?
+    valid_arg_text(options.openssl, "openssl", "connect")?
+    for i in 0..options.ca_file.len() {
+        let b = options.ca_file.byte(i)
+        if b == 0 {
+            fail err(.InvalidOptions, "connect", "ca_file contains NUL byte")
+        }
+        if b < 32 || b == 127 {
+            fail err(.InvalidOptions, "connect", "ca_file contains control character")
+        }
+    }
+    if options.timeout_ms == 0 || options.timeout_ms > MAX_TIMEOUT_MS {
+        fail err(.InvalidOptions, "connect", "timeout_ms is out of range")
+    }
+    ()
+}
+
+priv fn map_spawn_error(kind: std.sys.IoKind, path: str) -> Error {
+    let mapped = match kind {
+        .Invalid => ErrorKind.InvalidOptions,
+        .NotFound => ErrorKind.SpawnFailed,
+        _ => ErrorKind.Io,
+    }
+    let message = std.sys.IoKind.message(kind)
+    let detail = if path.len() > 0 {
+        "${message}: ${path}"
+    } else {
+        message.clone()
+    }
+    Error { kind: mapped, operation: "spawn", detail: detail.clone() }
+}
+
+pub fn connect(options: Options) -> Connection needs { std.sys.Process } fails { Error } {
+    validate(options)?
+    let cmd = std.sys.command(options.openssl)
+    cmd.args.push("s_client")
+    cmd.args.push("-connect")
+    cmd.args.push("${options.host}:${options.port}")
+    cmd.args.push("-servername")
+    cmd.args.push(options.server_name.clone())
+    cmd.args.push("-verify_hostname")
+    cmd.args.push(options.server_name.clone())
+    if options.ca_file.len() > 0 {
+        cmd.args.push("-CAfile")
+        cmd.args.push(options.ca_file.clone())
+    }
+    cmd.args.push("-verify_return_error")
+    cmd.args.push("-quiet")
+    cmd.args.push("-verify_quiet")
+    let spawn_opts = std.sys.SpawnOptions.piped()
+    let child = try {
+        std.sys.spawn_io(cmd, spawn_opts)?
+    } catch {
+        std.sys.IoError { kind, path } => fail map_spawn_error(kind, path),
+    }
+    let pid = child.pid()
+    Connection { child: child, pid: pid, received: 0, exited: false }
+}
+
+pub fn pid(conn: Connection) -> u32 {
+    conn.pid
+}
+
+pub fn close(move conn: Connection) needs { std.sys.Process } {
+    std.sys.IoChild.abort(move conn.child)
+}
+
+pub fn write_text(mut conn: Connection, text: str) -> () fails { Error } {
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() {
+        bytes.push(text.byte(i))
+    }
+    try {
+        conn.child.write_all(bytes)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            let mapped = if kind == std.sys.IoKind.BrokenPipe || kind == std.sys.IoKind.UnexpectedEof {
+                ErrorKind.Disconnected
+            } else {
+                ErrorKind.Io
+            }
+            let message = std.sys.IoKind.message(kind)
+            let detail = if path.len() > 0 { "${message}: ${path}" } else { message.clone() }
+            fail Error { kind: mapped, operation: "write", detail: detail.clone() }
+        },
+    }
+}
+
+priv fn exit_label(exit: std.sys.Exit) -> str {
+    match exit {
+        .Code { code } => "exit code ${code}",
+        .Signal { number } => "signal ${number}",
+        .Unknown => "unknown exit status",
+    }
+}
+
+priv fn classify_exit(conn: Connection, exit: std.sys.Exit) -> u64 fails { Error } {
+    match exit {
+        .Code { code } => {
+            if code == 0 {
+                return 0
+            }
+            if conn.received == 0 {
+                fail err(.Tls, "read", "TLS handshake or certificate verification failed (${exit_label(exit)})")
+            }
+            fail err(.Disconnected, "read", "TLS peer closed unexpectedly (${exit_label(exit)})")
+        },
+        .Signal { number } => {
+            if conn.received == 0 {
+                fail err(.Tls, "read", "TLS transport terminated (${exit_label(exit)})")
+            }
+            fail err(.Disconnected, "read", "TLS peer closed unexpectedly (${exit_label(exit)})")
+        },
+        .Unknown => {
+            if conn.received == 0 {
+                fail err(.Tls, "read", "TLS transport failed to start")
+            }
+            fail err(.Disconnected, "read", "TLS peer closed unexpectedly")
+        },
+    }
+}
+
+/// Read decrypted bytes into `into`. Returns 0 only on clean EOF; timeouts,
+/// disconnects and TLS failures are structured errors.
+pub fn read_some(mut conn: Connection, mut into: std.bytes.Bytes, timeout_ms: u64) -> u64 fails { Error } {
+    if timeout_ms == 0 || timeout_ms > MAX_TIMEOUT_MS {
+        fail err(.InvalidOptions, "read", "timeout_ms is out of range")
+    }
+    let timeout_ns = timeout_ms * 1_000_000
+    let n = try {
+        conn.child.read_stdout_within(mut into, timeout_ns)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            let mapped = match kind {
+                .TimedOut => ErrorKind.TimedOut,
+                .BrokenPipe | .UnexpectedEof => ErrorKind.Disconnected,
+                .Invalid => ErrorKind.InvalidOptions,
+                _ => ErrorKind.Io,
+            }
+            let message = std.sys.IoKind.message(kind)
+            let detail = if path.len() > 0 { "${message}: ${path}" } else { message.clone() }
+            fail Error { kind: mapped, operation: "read", detail: detail.clone() }
+        },
+    }
+    if n > 0 {
+        conn.received += n
+        return n
+    }
+    let maybe_exit = try {
+        conn.child.try_wait()?
+    } catch {
+        std.sys.IoError { kind, path } => fail map_spawn_error(kind, path),
+    }
+    match maybe_exit {
+        .Some(exit) => {
+            conn.exited = true
+            classify_exit(conn, exit)?
+        },
+        .None => {
+            // EOF on the pipe can race the child's exit; wait briefly to classify it.
+            let waited = try {
+                conn.child.wait_within(EOF_GRACE_NS)?
+            } catch {
+                std.sys.IoError { kind, path } => fail map_spawn_error(kind, path),
+            }
+            match waited {
+                .Some(exit) => {
+                    conn.exited = true
+                    classify_exit(conn, exit)?
+                },
+                .None => fail err(.TimedOut, "read", "timed out after ${timeout_ms} ms waiting for TLS data"),
+            }
+        },
+    }
+}
+
+test "tls rejects invalid options without spawning" {
+    provide { std.sys.Host } {
+        let bad_port = Options.new("127.0.0.1", 0, "")
+        let port_err = try {
+            let conn = connect(bad_port)?
+            close(move conn)
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.InvalidOptions,
+        }
+        assert port_err
+        let bad_host = Options.new("-connect", 443, "")
+        let host_err = try {
+            let conn = connect(bad_host)?
+            close(move conn)
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.InvalidOptions,
+        }
+        assert host_err
+        let bad_ca = Options.new("127.0.0.1", 443, "bad\nca")
+        let ca_err = try {
+            let conn = connect(bad_ca)?
+            close(move conn)
+            false
+        } catch {
+            Error { kind, .. } => kind == ErrorKind.InvalidOptions,
+        }
+        assert ca_err
+    }
+}

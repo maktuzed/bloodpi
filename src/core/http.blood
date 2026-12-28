@@ -1,0 +1,778 @@
+namespace bloodpi.core.http
+
+// Incremental HTTP/1.1 client framing over the TLS transport.
+// Headers, chunked framing and close-delimited streams are decoded as bytes arrive;
+// truncated framing is always an error and never a complete response.
+
+const MAX_HEADER_BYTES: u64 = 64 * 1024
+const MAX_CHUNK_LINE: u64 = 4096
+const MAX_CHUNK_SIZE: u64 = 64 * 1024 * 1024
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidRequest,
+    MalformedResponse,
+    IncompleteHeaders,
+    IncompleteBody,
+    Disconnected,
+    TimedOut,
+    Aborted,
+    InvalidChunk,
+    TooLarge,
+    Tls,
+    Io,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidRequest => "invalid-request",
+        .MalformedResponse => "malformed-response",
+        .IncompleteHeaders => "incomplete-headers",
+        .IncompleteBody => "incomplete-body",
+        .Disconnected => "disconnected",
+        .TimedOut => "timed-out",
+        .Aborted => "aborted",
+        .InvalidChunk => "invalid-chunk",
+        .TooLarge => "too-large",
+        .Tls => "tls-error",
+        .Io => "io-error",
+    }
+}
+
+pub fn ErrorKind.class(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidRequest => "invalid-request",
+        .MalformedResponse | .InvalidChunk => "malformed-stream",
+        .IncompleteHeaders | .IncompleteBody | .Disconnected => "incomplete-stream",
+        .TimedOut => "timeout",
+        .Aborted => "abort",
+        .TooLarge => "limit",
+        .Tls => "tls",
+        .Io => "io",
+    }
+}
+
+pub fn ErrorKind.terminal(kind: ErrorKind) -> str {
+    match kind {
+        .IncompleteHeaders | .IncompleteBody => "incomplete-stream",
+        .MalformedResponse | .InvalidChunk => "malformed-stream",
+        .Disconnected => "disconnected",
+        .TimedOut => "timed-out",
+        .Aborted => "aborted",
+        .TooLarge => "limit-exceeded",
+        .Tls => "tls-error",
+        .Io => "io-error",
+        .InvalidRequest => "invalid-request",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub operation: str,
+    pub detail: str,
+}
+
+pub fn Error.format(e: Error) -> str {
+    "http error ${e.kind.label()} [${e.kind.class()}]: ${e.detail}"
+}
+
+pub struct Header {
+    pub name: str,
+    pub value: str,
+}
+
+pub struct Request {
+    pub method: str,
+    pub target: str,
+    pub host: str,
+    pub headers: Vec<Header>,
+    pub body: str,
+}
+
+pub fn Request.new(method: str, target: str, host: str) -> Request {
+    Request {
+        method: method.clone(),
+        target: target.clone(),
+        host: host.clone(),
+        headers: [],
+        body: "",
+    }
+}
+
+pub fn Request.header(mut req: Request, name: str, value: str) {
+    req.headers.push(Header { name: name.clone(), value: value.clone() })
+}
+
+pub struct ResponseHead {
+    pub version: str,
+    pub status: u16,
+    pub reason: str,
+    pub headers: Vec<Header>,
+}
+
+@derive(Copy, Eq)
+pub enum BodyMode {
+    None,
+    Length,
+    Chunked,
+    CloseDelimited,
+}
+
+pub struct BodyState {
+    pub buffer: std.bytes.Bytes,
+    pub mode: BodyMode,
+    pub remaining: u64,
+    pub chunk_state: u8,
+    pub finished: bool,
+}
+
+pub struct Exchange {
+    pub head: ResponseHead,
+    pub state: BodyState,
+}
+
+@derive(Copy, Eq)
+pub enum BodyStep {
+    Data(u64),
+    End,
+}
+
+priv fn err(kind: ErrorKind, operation: str, detail: str) -> Error {
+    Error { kind: kind, operation: operation.clone(), detail: detail.clone() }
+}
+
+priv fn map_tls_write(kind: bloodpi.core.tls.ErrorKind, operation: str, detail: str) -> Error {
+    let mapped = match kind {
+        bloodpi.core.tls.ErrorKind.InvalidOptions => ErrorKind.InvalidRequest,
+        bloodpi.core.tls.ErrorKind.SpawnFailed | bloodpi.core.tls.ErrorKind.Tls => ErrorKind.Tls,
+        bloodpi.core.tls.ErrorKind.TimedOut => ErrorKind.TimedOut,
+        bloodpi.core.tls.ErrorKind.Disconnected => ErrorKind.Disconnected,
+        bloodpi.core.tls.ErrorKind.Io => ErrorKind.Io,
+    }
+    Error { kind: mapped, operation: "write-request", detail: "${operation}: ${detail}" }
+}
+
+priv fn map_tls_read(kind: bloodpi.core.tls.ErrorKind, operation: str, detail: str, headers_stage: bool) -> Error {
+    let mapped = match kind {
+        bloodpi.core.tls.ErrorKind.InvalidOptions => ErrorKind.InvalidRequest,
+        bloodpi.core.tls.ErrorKind.SpawnFailed | bloodpi.core.tls.ErrorKind.Tls => ErrorKind.Tls,
+        bloodpi.core.tls.ErrorKind.TimedOut => ErrorKind.TimedOut,
+        bloodpi.core.tls.ErrorKind.Disconnected => {
+            if headers_stage {
+                ErrorKind.IncompleteHeaders
+            } else {
+                ErrorKind.Disconnected
+            }
+        },
+        bloodpi.core.tls.ErrorKind.Io => ErrorKind.Io,
+    }
+    Error { kind: mapped, operation: "read-response", detail: "${operation}: ${detail}" }
+}
+
+priv fn is_tchar(b: u8) -> bool {
+    if b >= 48 && b <= 57 {
+        return true
+    }
+    if b >= 65 && b <= 90 {
+        return true
+    }
+    if b >= 97 && b <= 122 {
+        return true
+    }
+    match b {
+        33 | 35 | 36 | 37 | 38 | 39 | 42 | 43 | 45 | 46 | 94 | 95 | 96 | 124 | 126 => true,
+        _ => false,
+    }
+}
+
+priv fn valid_token(text: str) -> bool {
+    if text.len() == 0 {
+        return false
+    }
+    for i in 0..text.len() {
+        if !is_tchar(text.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn valid_header_value(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 13 || b == 10 || b == 0 {
+            return false
+        }
+        if b < 32 && b != 9 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn valid_target(text: str) -> bool {
+    if text.len() == 0 || text.byte(0) != 47 {
+        return false
+    }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b <= 32 || b == 127 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn request_has_header(req: Request, name: str) -> bool {
+    for h in req.headers {
+        if std.text.eq_ignore_ascii_case(h.name, name) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn build_request(req: Request) -> str fails { Error } {
+    if !valid_token(req.method) {
+        fail err(.InvalidRequest, "build-request", "invalid HTTP method")
+    }
+    if !valid_target(req.target) {
+        fail err(.InvalidRequest, "build-request", "request target must be an absolute path without spaces")
+    }
+    if req.host.len() == 0 || !valid_header_value(req.host) {
+        fail err(.InvalidRequest, "build-request", "invalid Host header")
+    }
+    for h in req.headers {
+        if !valid_token(h.name) {
+            fail err(.InvalidRequest, "build-request", "invalid header name")
+        }
+        if !valid_header_value(h.value) {
+            fail err(.InvalidRequest, "build-request", "invalid header value")
+        }
+    }
+    let out = "${req.method} ${req.target} HTTP/1.1\r\n"
+    if !request_has_header(req, "Host") {
+        out.push("Host: ${req.host}\r\n")
+    }
+    for h in req.headers {
+        out.push("${h.name}: ${h.value}\r\n")
+    }
+    let needs_length = req.body.len() > 0 || req.method == "POST" || req.method == "PUT" || req.method == "PATCH"
+    if needs_length && !request_has_header(req, "Content-Length") {
+        out.push("Content-Length: ${req.body.len()}\r\n")
+    }
+    if !request_has_header(req, "Connection") {
+        out.push("Connection: close\r\n")
+    }
+    out.push("\r\n")
+    if req.body.len() > 0 {
+        out.push(req.body)
+    }
+    out
+}
+
+pub fn header_value(head: ResponseHead, name: str) -> Option<str> {
+    for h in head.headers {
+        if std.text.eq_ignore_ascii_case(h.name, name) {
+            return .Some(h.value.clone())
+        }
+    }
+    .None
+}
+
+pub fn parse_response(input: str) -> ResponseHead fails { Error } {
+    let lines = input.split("\r\n")
+    if lines.len() == 0 || lines[0].len() == 0 {
+        fail err(.MalformedResponse, "parse-response", "empty HTTP response")
+    }
+    let status_line = lines[0]
+    let parts = std.text.splitn(status_line, " ", 3)
+    if parts.len() < 2 {
+        fail err(.MalformedResponse, "parse-response", "malformed HTTP status line")
+    }
+    let version = parts[0].clone()
+    if !version.starts_with("HTTP/1.") {
+        fail err(.MalformedResponse, "parse-response", "unsupported HTTP version")
+    }
+    let code_u64: u64 = try {
+        std.text.parse_u64(parts[1])?
+    } catch {
+        std.Malformed { .. } => fail err(.MalformedResponse, "parse-response", "malformed HTTP status code"),
+        std.Overflow { .. } => fail err(.MalformedResponse, "parse-response", "HTTP status code overflow"),
+    }
+    if code_u64 < 100 || code_u64 > 999 {
+        fail err(.MalformedResponse, "parse-response", "HTTP status code out of range")
+    }
+    let reason = if parts.len() >= 3 {
+        parts[2].clone()
+    } else {
+        ""
+    }
+    let headers: Vec<Header> = []
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.len() == 0 {
+            continue
+        }
+        let pair = try {
+            line.split_once(":")?
+        } catch {
+            std.NotFound { .. } => fail err(.MalformedResponse, "parse-response", "header line has no colon"),
+        }
+        if !valid_token(pair.before) {
+            fail err(.MalformedResponse, "parse-response", "invalid response header name")
+        }
+        if !valid_header_value(pair.after) {
+            fail err(.MalformedResponse, "parse-response", "invalid response header value")
+        }
+        let value = std.text.trim(pair.after)
+        headers.push(Header { name: pair.before.clone(), value: value })
+    }
+    ResponseHead { version: version, status: code_u64.to_u16(), reason: reason, headers: headers }
+}
+
+priv fn find_header_end(bytes: [u8]) -> Option<u64> {
+    let n = bytes.len()
+    if n < 4 {
+        return .None
+    }
+    let last = n - 4
+    let at = 0
+    loop {
+        if at > last {
+            break
+        }
+        if bytes[at] == 13 && bytes[at + 1] == 10 && bytes[at + 2] == 13 && bytes[at + 3] == 10 {
+            return .Some(at)
+        }
+        at += 1
+    }
+    .None
+}
+
+priv fn find_lf(bytes: [u8]) -> Option<u64> {
+    let n = bytes.len()
+    let at = 0
+    loop {
+        if at >= n {
+            break
+        }
+        if bytes[at] == 10 {
+            return .Some(at)
+        }
+        at += 1
+    }
+    .None
+}
+
+priv fn parse_decimal(text: str, what: str) -> u64 fails { Error } {
+    if text.len() == 0 {
+        fail err(.MalformedResponse, "parse-body", "${what} is empty")
+    }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 48 || b > 57 {
+            fail err(.MalformedResponse, "parse-body", "${what} is not a decimal integer")
+        }
+    }
+    let value: u64 = try {
+        std.text.parse_u64(text)?
+    } catch {
+        std.Malformed { .. } => fail err(.MalformedResponse, "parse-body", "${what} is malformed"),
+        std.Overflow { .. } => fail err(.MalformedResponse, "parse-body", "${what} overflows"),
+    }
+    value
+}
+
+priv fn header_values(head: ResponseHead, name: str) -> Vec<str> {
+    let values: Vec<str> = []
+    for h in head.headers {
+        if std.text.eq_ignore_ascii_case(h.name, name) {
+            values.push(h.value.clone())
+        }
+    }
+    values
+}
+
+priv fn body_config(head: ResponseHead, method: str) -> (BodyMode, u64) fails { Error } {
+    let no_body = method == "HEAD" || (head.status >= 100 && head.status < 200) || head.status == 204 || head.status == 304
+    if no_body {
+        return (.None, 0)
+    }
+    let encodings = header_values(head, "Transfer-Encoding")
+    let lengths = header_values(head, "Content-Length")
+    if encodings.len() > 0 && lengths.len() > 0 {
+        fail err(.MalformedResponse, "parse-body", "both Transfer-Encoding and Content-Length are present")
+    }
+    if encodings.len() > 0 {
+        let normalized = std.text.lower(encodings[0]).trim()
+        if normalized != "chunked" {
+            fail err(.MalformedResponse, "parse-body", "unsupported Transfer-Encoding")
+        }
+        if encodings.len() > 1 {
+            fail err(.MalformedResponse, "parse-body", "multiple Transfer-Encoding headers")
+        }
+        return (.Chunked, 0)
+    }
+    if lengths.len() > 0 {
+        let first = parse_decimal(lengths[0].trim(), "Content-Length")?
+        for i in 1..lengths.len() {
+            let other = parse_decimal(lengths[i].trim(), "Content-Length")?
+            if other != first {
+                fail err(.MalformedResponse, "parse-body", "conflicting Content-Length headers")
+            }
+        }
+        return (.Length, first)
+    }
+    (.CloseDelimited, 0)
+}
+
+pub fn send_request(mut conn: bloodpi.core.tls.Connection, request: Request, timeout_ms: u64) -> Exchange fails { Error } {
+    let method = request.method.clone()
+    let text = build_request(request)?
+    bloodpi.core.tls.write_text(mut conn, text) catch {
+        bloodpi.core.tls.Error { kind, operation, detail } => fail map_tls_write(kind, operation, detail),
+    }
+    let header_buf = std.bytes.Bytes.new()
+    let header_end: u64 = loop {
+        let found = find_header_end(std.bytes.Bytes.view_range(header_buf, 0, header_buf.len()))
+        match found {
+            .Some(at) => break at,
+            .None => {
+                if header_buf.len() > MAX_HEADER_BYTES {
+                    fail err(.TooLarge, "read-headers", "response headers exceed size limit")
+                }
+                let n = bloodpi.core.tls.read_some(mut conn, mut header_buf, timeout_ms) catch {
+                    bloodpi.core.tls.Error { kind, operation, detail } => fail map_tls_read(kind, operation, detail, true),
+                }
+                if n == 0 {
+                    fail err(.IncompleteHeaders, "read-headers", "connection closed before response headers were complete")
+                }
+            },
+        }
+    }
+    if header_end + 4 > header_buf.len() {
+        fail err(.IncompleteHeaders, "read-headers", "response header terminator is incomplete")
+    }
+    let block = try {
+        std.bytes.Bytes.to_str_range(header_buf, 0, header_end)?
+    } catch {
+        std.Malformed { .. } => fail err(.MalformedResponse, "read-headers", "response headers are not valid UTF-8"),
+    }
+    let head = parse_response(block)?
+    std.bytes.Bytes.consume(mut header_buf, header_end + 4)
+    let (mode, remaining) = body_config(head, method)?
+    let state = BodyState {
+        buffer: header_buf,
+        mode: mode,
+        remaining: remaining,
+        chunk_state: 0,
+        finished: false,
+    }
+    Exchange { head: head, state: state }
+}
+
+priv fn fill(mut conn: bloodpi.core.tls.Connection, mut state: BodyState, timeout_ms: u64) -> u64 fails { Error } {
+    let before = state.buffer.len()
+    let n = bloodpi.core.tls.read_some(mut conn, mut state.buffer, timeout_ms) catch {
+        bloodpi.core.tls.Error { kind, operation, detail } => fail map_tls_read(kind, operation, detail, false),
+    }
+    if n > 0 {
+        return state.buffer.len() - before
+    }
+    0
+}
+
+priv fn append_prefix(mut dst: std.bytes.Bytes, mut src: std.bytes.Bytes, count: u64) -> u64 {
+    let take = if count > src.len() { src.len() } else { count }
+    let i = 0
+    while i < take {
+        dst.push_byte(src.byte(i))
+        i += 1
+    }
+    src.consume(take)
+    take
+}
+
+priv fn parse_hex(text: str) -> Option<u64> {
+    if text.len() == 0 {
+        return .None
+    }
+    let value: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let digit: u64 = if b >= 48 && b <= 57 {
+            (b - 48).to_u64()
+        } else if b >= 65 && b <= 70 {
+            (b - 55).to_u64()
+        } else if b >= 97 && b <= 102 {
+            (b - 87).to_u64()
+        } else {
+            return .None
+        }
+        if value > (MAX_CHUNK_SIZE - digit) / 16 {
+            return .None
+        }
+        value = value * 16 + digit
+    }
+    .Some(value)
+}
+
+pub fn next_body(mut conn: bloodpi.core.tls.Connection, mut state: BodyState, timeout_ms: u64, mut out: std.bytes.Bytes) -> BodyStep fails { Error } {
+    if state.finished {
+        return .End
+    }
+    match state.mode {
+        .None => {
+            state.finished = true
+            .End
+        },
+        .Length => {
+            if state.remaining == 0 {
+                state.finished = true
+                return .End
+            }
+            if state.buffer.len() == 0 {
+                let n = fill(mut conn, mut state, timeout_ms)?
+                if n == 0 {
+                    fail err(.IncompleteBody, "read-body", "connection closed with Content-Length bytes remaining")
+                }
+            }
+            let take = if state.remaining < state.buffer.len() {
+                state.remaining
+            } else {
+                state.buffer.len()
+            }
+            let moved = append_prefix(mut out, mut state.buffer, take)
+            state.remaining -= moved
+            if state.remaining == 0 {
+                state.finished = true
+            }
+            .Data(moved)
+        },
+        .CloseDelimited => {
+            if state.buffer.len() == 0 {
+                let n = fill(mut conn, mut state, timeout_ms)?
+                if n == 0 {
+                    state.finished = true
+                    return .End
+                }
+            }
+            let moved = append_prefix(mut out, mut state.buffer, state.buffer.len())
+            .Data(moved)
+        },
+        .Chunked => {
+            loop {
+                if state.chunk_state == 0 {
+                    let nl: u64 = loop {
+                        let found = find_lf(std.bytes.Bytes.view_range(state.buffer, 0, state.buffer.len()))
+                        match found {
+                            .Some(at) => break at,
+                            .None => {
+                                if state.buffer.len() > MAX_CHUNK_LINE {
+                                    fail err(.InvalidChunk, "read-chunk", "chunk size line exceeds limit")
+                                }
+                                let n = fill(mut conn, mut state, timeout_ms)?
+                                if n == 0 {
+                                    fail err(.IncompleteBody, "read-chunk", "chunked body ended inside a chunk size line")
+                                }
+                            },
+                        }
+                    }
+                    if nl == 0 {
+                        fail err(.InvalidChunk, "read-chunk", "empty chunk size line")
+                    }
+                    let raw_line = try {
+                        std.bytes.Bytes.to_str_range(state.buffer, 0, nl)?
+                    } catch {
+                        std.Malformed { .. } => fail err(.InvalidChunk, "read-chunk", "chunk size line is not ASCII"),
+                    }
+                    let line = if raw_line.len() > 0 && raw_line.byte(raw_line.len() - 1) == 13 {
+                        raw_line[0..raw_line.len() - 1].clone()
+                    } else {
+                        fail err(.InvalidChunk, "read-chunk", "chunk size line must end with CRLF")
+                    }
+                    let size_part = try {
+                        line.split_once(";")?
+                    } catch {
+                        std.NotFound { .. } => std.text.Pair { before: line.clone(), after: "" },
+                    }
+                    let size = match parse_hex(size_part.before) {
+                        .Some(v) => v,
+                        .None => fail err(.InvalidChunk, "read-chunk", "malformed chunk size"),
+                    }
+                    std.bytes.Bytes.consume(mut state.buffer, nl + 1)
+                    if size == 0 {
+                        state.chunk_state = 3
+                    } else {
+                        state.remaining = size
+                        state.chunk_state = 1
+                    }
+                } else if state.chunk_state == 1 {
+                    if state.remaining == 0 {
+                        state.chunk_state = 2
+                        continue
+                    }
+                    if state.buffer.len() == 0 {
+                        let n = fill(mut conn, mut state, timeout_ms)?
+                        if n == 0 {
+                            fail err(.IncompleteBody, "read-chunk", "chunked body ended inside chunk data")
+                        }
+                    }
+                    let take = if state.remaining < state.buffer.len() {
+                        state.remaining
+                    } else {
+                        state.buffer.len()
+                    }
+                    let moved = append_prefix(mut out, mut state.buffer, take)
+                    state.remaining -= moved
+                    if state.remaining == 0 {
+                        state.chunk_state = 2
+                    }
+                    return .Data(moved)
+                } else if state.chunk_state == 2 {
+                    loop {
+                        if state.buffer.len() >= 2 {
+                            if state.buffer.byte(0) != 13 || state.buffer.byte(1) != 10 {
+                                fail err(.InvalidChunk, "read-chunk", "missing CRLF after chunk data")
+                            }
+                            std.bytes.Bytes.consume(mut state.buffer, 2)
+                            break
+                        }
+                        let n = fill(mut conn, mut state, timeout_ms)?
+                        if n == 0 {
+                            fail err(.IncompleteBody, "read-chunk", "chunked body ended before chunk terminator")
+                        }
+                    }
+                    state.chunk_state = 0
+                    continue
+                } else {
+                    // Trailer section: consume lines until the empty line.
+                    let nl: u64 = loop {
+                        let found = find_lf(std.bytes.Bytes.view_range(state.buffer, 0, state.buffer.len()))
+                        match found {
+                            .Some(at) => break at,
+                            .None => {
+                                if state.buffer.len() > MAX_HEADER_BYTES {
+                                    fail err(.TooLarge, "read-chunk", "chunked trailers exceed size limit")
+                                }
+                                let n = fill(mut conn, mut state, timeout_ms)?
+                                if n == 0 {
+                                    fail err(.IncompleteBody, "read-chunk", "chunked body ended inside trailers")
+                                }
+                            },
+                        }
+                    }
+                    let raw_line = try {
+                        std.bytes.Bytes.to_str_range(state.buffer, 0, nl)?
+                    } catch {
+                        std.Malformed { .. } => fail err(.InvalidChunk, "read-chunk", "trailer line is not valid UTF-8"),
+                    }
+                    if raw_line.len() == 0 || raw_line.byte(raw_line.len() - 1) != 13 {
+                        fail err(.InvalidChunk, "read-chunk", "chunk trailer must end with CRLF")
+                    }
+                    std.bytes.Bytes.consume(mut state.buffer, nl + 1)
+                    if raw_line.len() == 1 {
+                        state.finished = true
+                        state.chunk_state = 4
+                        return .End
+                    }
+                }
+            }
+        },
+    }
+}
+
+test "http request building enforces framing and rejects injection" {
+    let req = Request.new("POST", "/v1/chat/completions", "localhost")
+    Request.header(mut req, "Content-Type", "application/json")
+    Request.header(mut req, "Accept", "text/event-stream")
+    req.body = "{}"
+    let text = build_request(req)?
+    assert text.starts_with("POST /v1/chat/completions HTTP/1.1\r\n")
+    assert text.contains("Host: localhost\r\n")
+    assert text.contains("Content-Length: 2\r\n")
+    assert text.contains("Connection: close\r\n\r\n{}")
+
+    let bad_target = Request.new("GET", "/bad path", "localhost")
+    let target_err = try {
+        let _ = build_request(bad_target)?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.InvalidRequest,
+    }
+    assert target_err
+
+    let bad_header = Request.new("GET", "/", "localhost")
+    Request.header(mut bad_header, "X-Test", "a\r\nInjected: yes")
+    let header_err = try {
+        let _ = build_request(bad_header)?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.InvalidRequest,
+    }
+    assert header_err
+}
+
+test "http response parsing handles status headers and malformed input" {
+    let head = parse_response("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nX-Dup: a\r\nX-Dup: b")?
+    assert head.status == 200
+    assert head.reason == "OK"
+    assert header_value(head, "content-type") == .Some("text/event-stream")
+    assert header_value(head, "transfer-encoding") == .Some("chunked")
+    assert header_value(head, "missing") == .None
+
+    let bad_status = try {
+        let _ = parse_response("HTTP/1.1 nope Bad\r\nX: y")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.MalformedResponse,
+    }
+    assert bad_status
+    let bad_header = try {
+        let _ = parse_response("HTTP/1.1 200 OK\r\nNoColon")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.MalformedResponse,
+    }
+    assert bad_header
+    let bad_version = try {
+        let _ = parse_response("HTTP/2 200 OK")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.MalformedResponse,
+    }
+    assert bad_version
+}
+
+test "http body configuration rejects smuggling and selects framing" {
+    let chunked = parse_response("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked")?
+    let (mode, rem) = body_config(chunked, "GET")?
+    assert mode == BodyMode.Chunked && rem == 0
+
+    let length = parse_response("HTTP/1.1 200 OK\r\nContent-Length: 12")?
+    let (lmode, lrem) = body_config(length, "GET")?
+    assert lmode == BodyMode.Length && lrem == 12
+
+    let close = parse_response("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream")?
+    let (cmode, _) = body_config(close, "GET")?
+    assert cmode == BodyMode.CloseDelimited
+
+    let both = parse_response("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5")?
+    let smuggling = try {
+        let _ = body_config(both, "POST")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.MalformedResponse,
+    }
+    assert smuggling
+
+    let conflict = parse_response("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6")?
+    let mismatch = try {
+        let _ = body_config(conflict, "POST")?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.MalformedResponse,
+    }
+    assert mismatch
+}

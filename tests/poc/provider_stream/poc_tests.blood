@@ -1,0 +1,279 @@
+namespace bloodpi.tests.poc.provider_stream.poc_tests
+
+// End-to-end checks for the task 08 PoC against a real loopback TLS mock
+// provider. Every test starts a fresh mock server, drives the PoC transport,
+// and checks terminal output and resource cleanup.
+
+priv struct MockServer {
+    child: std.sys.IoChild,
+    port: u16,
+    ca_file: str,
+}
+
+priv struct MockError {
+    message: str,
+}
+
+priv fn abort_server(move child: std.sys.IoChild, message: str) -> MockServer needs { std.sys.Process } fails { MockError } {
+    std.sys.IoChild.abort(move child)
+    fail MockError { message: message.clone() }
+}
+
+priv fn stop_mock(move server: MockServer) -> Option<std.sys.Exit> needs { std.sys.Process } {
+    let waited = try {
+        server.child.wait_within(5_000_000_000)?
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    std.sys.IoChild.abort(move server.child)
+    waited
+}
+
+priv fn start_mock(scenario: str) -> MockServer needs { std.sys.Process } fails { MockError } {
+    let cmd = std.sys.command("python3")
+    std.sys.arg(mut cmd, "tests/poc/provider_stream/mock_provider.py")
+    std.sys.arg(mut cmd, "--scenario")
+    std.sys.arg(mut cmd, scenario)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { kind, .. } => fail MockError { message: "mock spawn failed: ${std.sys.IoKind.message(kind)}" },
+    }
+    let buf = std.bytes.Bytes.new()
+    let nl: u64 = 0
+    loop {
+        let read_result = try {
+            child.read_stdout_within(mut buf, 5_000_000_000)?
+        }
+        let n = match read_result {
+            .Ok(count) => count,
+            .Err(e) => return abort_server(move child, "mock stdout read failed: ${std.sys.IoKind.message(e.kind)}")?
+        }
+        if n == 0 {
+            return abort_server(move child, "mock provider closed stdout before announcing port")?
+        }
+        let total = buf.len()
+        let found = std.bytes.find_byte(std.bytes.Bytes.view_range(buf, 0, total), 0, total, 10)
+        if found < total {
+            nl = found
+            break
+        }
+    }
+    let line = try {
+        std.bytes.Bytes.to_str_range(buf, 0, nl)?
+    } catch {
+        std.Malformed { .. } => return abort_server(move child, "mock announcement is not UTF-8")?
+    }
+    let parsed = try {
+        bloodpi.core.json.parse(line)?
+    } catch {
+        bloodpi.core.json.Error { .. } => return abort_server(move child, "mock announcement is not JSON")?
+    }
+    let port_text = match parsed.get("port") {
+        .Some(found) => found.as_number_text() ?? "",
+        .None => "",
+    }
+    let ca_text = match parsed.get("ca_file") {
+        .Some(found) => found.as_str() ?? "",
+        .None => "",
+    }
+    let port_value: u64 = try {
+        std.text.parse_u64(port_text)?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+    if port_value == 0 || port_value > 65535 || ca_text.len() == 0 {
+        return abort_server(move child, "mock announcement missing valid port or ca_file")?
+    }
+    MockServer {
+        child: child,
+        port: port_value.to_u16(),
+        ca_file: ca_text,
+    }
+}
+
+priv fn option_for(server: MockServer, case: str, marker: str) -> bloodpi.poc.provider_stream.Options {
+    let options = bloodpi.poc.provider_stream.Options.new(case, "127.0.0.1", server.port, server.ca_file)
+    options.server_name = "localhost"
+    options.marker = marker.clone()
+    options.timeout_ms = 4_000
+    options
+}
+
+priv fn parsed_output(raw: str) -> bloodpi.core.json.Value {
+    try {
+        bloodpi.core.json.parse(raw)?
+    } catch {
+        bloodpi.core.json.Error { .. } => bloodpi.core.json.Value.Null,
+    }
+}
+
+priv fn text_field(v: bloodpi.core.json.Value, key: str) -> str {
+    match v.get(key) {
+        .Some(found) => found.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn stopped_cleanly(result: Option<std.sys.Exit>) -> bool {
+    match result {
+        .Some(.Code { code }) => code == 0,
+        _ => false,
+    }
+}
+
+priv fn pid_gone(pid: u32) -> bool needs { std.sys.Fs } {
+    let found = try {
+        bloodpi.core.fs.exists("/proc/${pid}")?
+    } catch {
+        bloodpi.core.fs.Error { .. } => true,
+    }
+    !found
+}
+
+test "poc provider stream complete SSE response matches fixture and exits 0" {
+    provide { std.sys.Host } {
+        let server = start_mock("complete")?
+        let options = option_for(server, "complete", "poc-fixture")
+        let outcome = bloodpi.poc.provider_stream.execute(options)
+        let stopped = stop_mock(move server)
+        assert stopped_cleanly(stopped)
+        assert outcome.exit_code == 0
+        assert outcome.terminal == "complete"
+        assert outcome.usage_total == "18"
+        let fixture = bloodpi.core.fs.read_text("tests/poc/provider_stream/complete_fixture.json")?
+        assert outcome.output_json == fixture.trim()
+        let parsed = parsed_output(outcome.output_json)
+        assert text_field(parsed, "content") == "poc-fixture:Blood streams SSE"
+        assert text_field(parsed, "terminal") == "complete"
+        let events = match parsed.get("events") {
+            .Some(found) => found.as_array() ?? [],
+            .None => [],
+        }
+        assert events.len() == 10
+        assert (text_field(events[9], "data") == "[DONE]")
+        let first_data = text_field(events[0], "data")
+        assert first_data.contains("\"role\":\"assistant\"")
+        let usage = match parsed.get("usage") {
+            .Some(found) => found,
+            .None => bloodpi.core.json.Value.Null,
+        }
+        assert (usage.get("prompt_tokens").is_some())
+        let calls = match parsed.get("tool_calls") {
+            .Some(found) => found.as_array() ?? [],
+            .None => [],
+        }
+        assert calls.len() == 1
+        assert text_field(calls[0], "name") == "read"
+        assert text_field(calls[0], "id") == "call_poc_1"
+        assert text_field(calls[0], "arguments") == "{\"path\":\"README.md\"}"
+        assert pid_gone(outcome.transport_pid)
+    }
+}
+
+test "poc provider stream complete SSE response reads live socket not canned response" {
+    provide { std.sys.Host } {
+        let server = start_mock("complete")?
+        let live_marker = "live-socket-marker-08"
+        let options = option_for(server, "complete", live_marker)
+        let outcome = bloodpi.poc.provider_stream.execute(options)
+        let stopped = stop_mock(move server)
+        assert stopped_cleanly(stopped)
+        assert outcome.exit_code == 0
+        assert outcome.content.contains(live_marker)
+        assert !outcome.output_json.contains("poc-fixture:Blood streams SSE")
+        assert outcome.tool_arguments == "{\"path\":\"README.md\"}"
+        assert pid_gone(outcome.transport_pid)
+    }
+}
+
+test "poc provider stream rejects forbidden shortcut canned response when endpoint is unreachable" {
+    provide { std.sys.Host } {
+        let options = bloodpi.poc.provider_stream.Options.new("complete", "127.0.0.1", 1, "/nonexistent/ca.pem")
+        options.timeout_ms = 700
+        let outcome = bloodpi.poc.provider_stream.execute(options)
+        assert outcome.exit_code == 2
+        assert outcome.terminal != "complete"
+        assert outcome.error.len() > 0
+        assert !outcome.output_json.contains("\"terminal\":\"complete\"")
+        assert !outcome.output_json.contains("poc-fixture:Blood streams SSE")
+        assert outcome.event_count == 0
+    }
+}
+
+test "poc provider stream incomplete SSE frame exits 2 with incomplete-stream" {
+    provide { std.sys.Host } {
+        let server = start_mock("incomplete-sse")?
+        let options = option_for(server, "complete", "poc-fixture")
+        let outcome = bloodpi.poc.provider_stream.execute(options)
+        let stopped = stop_mock(move server)
+        assert stopped_cleanly(stopped)
+        assert outcome.exit_code == 2
+        assert outcome.terminal == "incomplete-stream"
+        assert outcome.class == "incomplete-stream"
+        assert outcome.error.contains("incomplete-sse")
+        let parsed = parsed_output(outcome.output_json)
+        assert text_field(parsed, "terminal") == "incomplete-stream"
+        let events = match parsed.get("events") {
+            .Some(found) => found.as_array() ?? [],
+            .None => [],
+        }
+        assert events.len() == 1
+        assert !outcome.output_json.contains("\"content\":\"poc-fixture:Blood streams SSE\"")
+        assert pid_gone(outcome.transport_pid)
+    }
+}
+
+test "poc provider stream truncated TLS record exits 2 with incomplete-stream" {
+    provide { std.sys.Host } {
+        let server = start_mock("incomplete-tls")?
+        let options = option_for(server, "complete", "poc-fixture")
+        let outcome = bloodpi.poc.provider_stream.execute(options)
+        let stopped = stop_mock(move server)
+        assert stopped_cleanly(stopped)
+        assert outcome.exit_code == 2
+        assert outcome.class == "incomplete-stream"
+        assert outcome.terminal != "complete"
+        assert !outcome.output_json.contains("\"terminal\":\"complete\"")
+        assert !outcome.output_json.contains("\"usage\"")
+        assert pid_gone(outcome.transport_pid)
+    }
+}
+
+test "poc provider stream disconnect emits terminal error and closes transport" {
+    provide { std.sys.Host } {
+        let server = start_mock("disconnect")?
+        let options = option_for(server, "disconnect", "poc-fixture")
+        let outcome = bloodpi.poc.provider_stream.execute(options)
+        let stopped = stop_mock(move server)
+        assert stopped_cleanly(stopped)
+        assert outcome.exit_code == 2
+        assert outcome.terminal == "disconnected"
+        assert outcome.class == "incomplete-stream"
+        assert outcome.output_json.contains("\"exit_code\":2")
+        assert !outcome.output_json.contains("\"terminal\":\"complete\"")
+        assert pid_gone(outcome.transport_pid)
+    }
+}
+
+test "poc provider stream abort emits terminal abort and closes transport without orphan" {
+    provide { std.sys.Host } {
+        let server = start_mock("abort")?
+        let options = option_for(server, "abort", "poc-fixture")
+        options.abort_after = 1
+        let outcome = bloodpi.poc.provider_stream.execute(options)
+        let stopped = stop_mock(move server)
+        assert stopped_cleanly(stopped)
+        assert outcome.exit_code == 2
+        assert outcome.terminal == "aborted"
+        assert outcome.class == "abort"
+        assert outcome.error.contains("aborted")
+        let parsed = parsed_output(outcome.output_json)
+        let events = match parsed.get("events") {
+            .Some(found) => found.as_array() ?? [],
+            .None => [],
+        }
+        assert events.len() == 1
+        assert !outcome.output_json.contains("\"terminal\":\"complete\"")
+        assert pid_gone(outcome.transport_pid)
+    }
+}

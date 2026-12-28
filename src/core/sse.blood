@@ -1,0 +1,317 @@
+namespace bloodpi.core.sse
+
+// Incremental Server-Sent Events parser with explicit incomplete-stream errors.
+// Frames are only dispatched on a blank line; partial lines and pending fields at
+// end of input are rejected instead of being reported as a complete event.
+
+const MAX_LINE_BYTES: u64 = 512 * 1024
+const MAX_EVENT_BYTES: u64 = 4 * 1024 * 1024
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    Incomplete,
+    Malformed,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .Incomplete => "incomplete-sse",
+        .Malformed => "malformed-sse",
+    }
+}
+
+pub fn ErrorKind.class(kind: ErrorKind) -> str {
+    match kind {
+        .Incomplete => "incomplete-stream",
+        .Malformed => "malformed-stream",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub detail: str,
+}
+
+pub fn Error.format(e: Error) -> str {
+    "sse error ${e.kind.label()}: ${e.detail}"
+}
+
+pub struct Event {
+    pub event: str,
+    pub data: str,
+    pub id: str,
+    pub has_id: bool,
+    pub retry: str,
+    pub has_retry: bool,
+}
+
+pub struct Parser {
+    buffer: std.bytes.Bytes,
+    event_type: str,
+    data: str,
+    has_data: bool,
+    id: str,
+    has_id: bool,
+    retry: str,
+    has_retry: bool,
+    pending_field: bool,
+}
+
+pub fn Parser.new() -> Parser {
+    Parser {
+        buffer: std.bytes.Bytes.new(),
+        event_type: "",
+        data: "",
+        has_data: false,
+        id: "",
+        has_id: false,
+        retry: "",
+        has_retry: false,
+        pending_field: false,
+    }
+}
+
+priv fn err(kind: ErrorKind, detail: str) -> Error {
+    Error { kind: kind, detail: detail.clone() }
+}
+
+priv fn reset_event(mut p: Parser) {
+    p.event_type = ""
+    p.data = ""
+    p.has_data = false
+    p.id = ""
+    p.has_id = false
+    p.retry = ""
+    p.has_retry = false
+    p.pending_field = false
+}
+
+priv fn dispatch(mut p: Parser, mut out: Vec<Event>) {
+    if !p.has_data && p.event_type.len() == 0 {
+        // Empty blank line or comment/retry-only block: no event is emitted.
+        reset_event(mut p)
+        return
+    }
+    let event_name = if p.event_type.len() == 0 {
+        "message"
+    } else {
+        p.event_type.clone()
+    }
+    out.push(Event {
+        event: event_name,
+        data: p.data.clone(),
+        id: p.id.clone(),
+        has_id: p.has_id,
+        retry: p.retry.clone(),
+        has_retry: p.has_retry,
+    })
+    reset_event(mut p)
+}
+
+priv fn all_digits(text: str) -> bool {
+    if text.len() == 0 {
+        return false
+    }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 48 || b > 57 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn has_nul(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) == 0 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn process_line(mut p: Parser, line: str, mut out: Vec<Event>) fails { Error } {
+    if line.len() == 0 {
+        dispatch(mut p, mut out)
+        return
+    }
+    if line.byte(0) == 58 {
+        return
+    }
+    let colon = std.text.find_from(line, ":", 0) catch {
+        std.NotFound { .. } => line.len(),
+    }
+    let field = line[0..colon].clone()
+    let raw_value = if colon < line.len() {
+        line[colon + 1..line.len()].clone()
+    } else {
+        ""
+    }
+    let value = if raw_value.len() > 0 && raw_value.byte(0) == 32 {
+        raw_value[1..raw_value.len()].clone()
+    } else {
+        raw_value
+    }
+    if field == "data" {
+        if p.data.len() + value.len() + 1 > MAX_EVENT_BYTES {
+            fail err(.Malformed, "SSE event data exceeds size limit")
+        }
+        if p.has_data {
+            p.data.push("\n")
+        }
+        p.data.push(value)
+        p.has_data = true
+        p.pending_field = true
+    } else if field == "event" {
+        p.event_type = value
+        p.pending_field = true
+    } else if field == "id" {
+        if has_nul(value) {
+            fail err(.Malformed, "SSE id contains NUL byte")
+        }
+        p.id = value
+        p.has_id = true
+        p.pending_field = true
+    } else if field == "retry" {
+        if all_digits(value) {
+            p.retry = value
+            p.has_retry = true
+            p.pending_field = true
+        }
+    } else {
+        // Unknown fields are ignored per the SSE specification.
+        ()
+    }
+}
+
+/// Feed an arbitrary byte chunk. Complete frames are appended to `out` in order.
+/// Chunks may split lines and UTF-8 sequences; only complete lines are decoded.
+pub fn feed_bytes(mut p: Parser, data: [u8], mut out: Vec<Event>) -> u64 fails { Error } {
+    std.bytes.Bytes.push_bytes(mut p.buffer, data)
+    let emitted = 0
+    loop {
+        let total = p.buffer.len()
+        if total == 0 {
+            break
+        }
+        let nl = std.bytes.find_byte(std.bytes.Bytes.view_range(p.buffer, 0, total), 0, total, 10)
+        if nl == total {
+            if total > MAX_LINE_BYTES {
+                fail err(.Malformed, "SSE line exceeds size limit")
+            }
+            break
+        }
+        let before_len = out.len()
+        let line_bytes = std.bytes.Bytes.view_range(p.buffer, 0, nl)
+        let line = try {
+            std.text.from_utf8_slice(line_bytes)?
+        } catch {
+            std.Malformed { .. } => fail err(.Malformed, "SSE line is not valid UTF-8"),
+        }
+        let stripped = if nl > 0 && line.len() > 0 && line.byte(line.len() - 1) == 13 {
+            line[0..line.len() - 1].clone()
+        } else {
+            line
+        }
+        std.bytes.Bytes.consume(mut p.buffer, nl + 1)
+        process_line(mut p, stripped, mut out)?
+        emitted += out.len() - before_len
+    }
+    emitted
+}
+
+/// Feed a text chunk for callers that already own UTF-8 text.
+pub fn feed_text(mut p: Parser, chunk: str, mut out: Vec<Event>) -> u64 fails { Error } {
+    let bytes: Vec<u8> = []
+    for i in 0..chunk.len() {
+        bytes.push(chunk.byte(i))
+    }
+    feed_bytes(mut p, bytes, mut out)?
+}
+
+/// Fail if the stream ended with a partial line or undispatched event fields.
+pub fn finish(mut p: Parser) -> () fails { Error } {
+    if p.buffer.len() > 0 {
+        fail err(.Incomplete, "SSE stream ended inside a line or event")
+    }
+    if p.pending_field || p.has_data || p.event_type.len() > 0 || p.has_id || p.has_retry {
+        fail err(.Incomplete, "SSE stream ended before an event frame was terminated")
+    }
+    ()
+}
+
+test "sse parses incremental chunks across arbitrary splits with CRLF and comments" {
+    let parser = Parser.new()
+    let events: Vec<Event> = []
+    let input = ": keepalive\r\nevent: delta\r\nid: evt-1\r\ndata: line one\r\ndata: line two\r\n\r\ndata: {\"x\":\"héllo\"}\n\ndata: tail\n\n"
+    let bytes: Vec<u8> = []
+    for i in 0..input.len() {
+        bytes.push(input.byte(i))
+    }
+    // Feed one byte at a time so UTF-8 and CRLF boundaries are exercised.
+    for i in 0..bytes.len() {
+        let one: Vec<u8> = [bytes[i]]
+        let n = feed_bytes(mut parser, one, mut events)?
+        if i < 12 {
+            assert n == 0 || n == 1
+        }
+    }
+    finish(mut parser)?
+    assert events.len() == 3
+    assert events[0].event == "delta"
+    assert events[0].data == "line one\nline two"
+    assert events[0].has_id && events[0].id == "evt-1"
+    assert events[1].event == "message"
+    assert events[1].data == "{\"x\":\"héllo\"}"
+    assert events[2].data == "tail"
+}
+
+test "sse incomplete and malformed frames are never accepted as complete" {
+    let parser = Parser.new()
+    let events: Vec<Event> = []
+    let _ = feed_text(mut parser, "data: {\"truncated\":true}\n", mut events)?
+    assert events.len() == 0
+    let bad = try {
+        finish(mut parser)?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.Incomplete,
+    }
+    assert bad
+
+    let parser2 = Parser.new()
+    let events2: Vec<Event> = []
+    let _ = feed_text(mut parser2, "data: partial-without-newline", mut events2)?
+    let bad2 = try {
+        finish(mut parser2)?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.Incomplete,
+    }
+    assert bad2
+
+    let parser3 = Parser.new()
+    let events3: Vec<Event> = []
+    let mut_events = events3
+    let bad_utf8: Vec<u8> = [100, 97, 116, 97, 58, 32, 255, 10]
+    let invalid = try {
+        let _ = feed_bytes(mut parser3, bad_utf8, mut mut_events)?
+        false
+    } catch {
+        Error { kind, .. } => kind == ErrorKind.Malformed,
+    }
+    assert invalid
+}
+
+test "sse dispatches multiple frames per chunk and retry fields" {
+    let parser = Parser.new()
+    let events: Vec<Event> = []
+    let n = feed_text(mut parser, "retry: 1500\nevent: ping\ndata: one\n\ndata: two\n\n", mut events)?
+    assert n == 2
+    assert events.len() == 2
+    assert events[0].event == "ping"
+    assert events[0].has_retry && events[0].retry == "1500"
+    assert events[1].event == "message"
+    assert events[1].data == "two"
+    finish(mut parser)?
+}
