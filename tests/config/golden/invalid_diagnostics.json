@@ -1,0 +1,11 @@
+{
+  "errors": [
+    {
+      "scope": "project",
+      "path": "tests/config/fixtures/invalid/.pi/settings.json",
+      "name": "SyntaxError",
+      "class": "invalid-settings-json",
+      "message": "Expected double-quoted property name in JSON at position 43 (line 1 column 44)"
+    }
+  ]
+}

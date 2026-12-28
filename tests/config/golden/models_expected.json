@@ -1,0 +1,109 @@
+{
+  "models": [
+    {
+      "id": "mock-chat",
+      "name": "Mock Chat Override",
+      "provider": "mock",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "reasoning": true,
+      "contextWindow": 4096,
+      "maxTokens": 1024
+    },
+    {
+      "id": "mock-chat-2",
+      "name": "Mock Chat 2",
+      "provider": "mock",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "reasoning": false,
+      "contextWindow": 16384,
+      "maxTokens": 2048
+    },
+    {
+      "id": "mock-chat",
+      "name": "Copy Chat",
+      "provider": "copy",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "reasoning": false,
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    {
+      "id": "literal-model",
+      "name": "Literal",
+      "provider": "literal",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "reasoning": false,
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    }
+  ],
+  "references": [
+    {
+      "text": "mock/mock-chat",
+      "status": "resolved",
+      "model": "mock/mock-chat",
+      "thinkingLevel": null,
+      "warning": null
+    },
+    {
+      "text": "mock/mock-chat:high",
+      "status": "resolved",
+      "model": "mock/mock-chat",
+      "thinkingLevel": "high",
+      "warning": null
+    },
+    {
+      "text": "mock-chat:low",
+      "status": "resolved",
+      "model": "mock/mock-chat",
+      "thinkingLevel": "low",
+      "warning": null
+    },
+    {
+      "text": "Mock Chat 2",
+      "status": "resolved",
+      "model": "mock/mock-chat-2",
+      "thinkingLevel": null,
+      "warning": null
+    },
+    {
+      "text": "missing/ghost",
+      "status": "not-found",
+      "target": null
+    }
+  ],
+  "scope": {
+    "scopedModels": [
+      {
+        "model": "mock/mock-chat",
+        "thinkingLevel": null
+      },
+      {
+        "model": "mock/mock-chat-2",
+        "thinkingLevel": null
+      },
+      {
+        "model": "copy/mock-chat",
+        "thinkingLevel": "high"
+      }
+    ],
+    "diagnostics": [
+      {
+        "type": "warning",
+        "code": "no-match",
+        "message": "No models match pattern \"missing/*\"",
+        "pattern": "missing/*"
+      },
+      {
+        "type": "warning",
+        "code": "ambiguous",
+        "message": "Pattern \"mock-chat\" matches several providers: copy, mock. Use provider/id to choose one.",
+        "pattern": "mock-chat"
+      }
+    ]
+  }
+}

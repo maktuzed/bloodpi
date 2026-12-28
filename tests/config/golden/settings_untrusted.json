@@ -1,0 +1,135 @@
+{
+  "raw": {
+    "defaultProvider": "mock",
+    "defaultModel": "mock-chat",
+    "defaultThinkingLevel": "high",
+    "theme": "custom-theme",
+    "defaultTools": [
+      "read",
+      "bash"
+    ],
+    "modelThinkingLevels": {
+      "mock/mock-chat": "low"
+    },
+    "enabledModels": [
+      "mock/*",
+      "copy/mock-chat:high",
+      "missing/*"
+    ],
+    "compaction": {
+      "reserveTokens": 1000
+    },
+    "notices": {
+      "cacheMisses": true
+    },
+    "quietStartup": "header",
+    "defaultProjectTrust": "never",
+    "enableSkillCommands": false,
+    "steeringMode": "all",
+    "transport": "websocket"
+  },
+  "global": {
+    "defaultProvider": "mock",
+    "defaultModel": "mock-chat",
+    "defaultThinkingLevel": "high",
+    "theme": "custom-theme",
+    "defaultTools": [
+      "read",
+      "bash"
+    ],
+    "modelThinkingLevels": {
+      "mock/mock-chat": "low"
+    },
+    "enabledModels": [
+      "mock/*",
+      "copy/mock-chat:high",
+      "missing/*"
+    ],
+    "compaction": {
+      "reserveTokens": 1000
+    },
+    "notices": {
+      "cacheMisses": true
+    },
+    "quietStartup": "header",
+    "defaultProjectTrust": "never",
+    "enableSkillCommands": false,
+    "steeringMode": "all",
+    "transport": "websocket"
+  },
+  "project": {},
+  "theme": "custom-theme",
+  "themeSetting": "custom-theme",
+  "defaultProvider": "mock",
+  "defaultModel": "mock-chat",
+  "defaultThinkingLevel": "high",
+  "modelThinkingLevels": {
+    "mock/mock-chat": "low"
+  },
+  "defaultTools": [
+    "read",
+    "bash"
+  ],
+  "steeringMode": "all",
+  "followUpMode": "one-at-a-time",
+  "transport": "websocket",
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 1000,
+    "keepRecentTokens": 20000
+  },
+  "compactionMockChat": {
+    "enabled": true,
+    "reserveTokens": 1000,
+    "keepRecentTokens": 20000
+  },
+  "compactionMockChat2": {
+    "enabled": true,
+    "reserveTokens": 1000,
+    "keepRecentTokens": 20000
+  },
+  "compactionEnabled": true,
+  "compactionReserveTokens": 1000,
+  "compactionKeepRecentTokens": 20000,
+  "branchSummary": {
+    "reserveTokens": 16384,
+    "skipPrompt": false
+  },
+  "branchSummarySkipPrompt": false,
+  "retry": {
+    "enabled": true,
+    "maxRetries": 3,
+    "baseDelayMs": 2000,
+    "maxAgentDelayMs": 60000
+  },
+  "providerRetry": {
+    "maxRetryDelayMs": 60000
+  },
+  "retryEnabled": true,
+  "httpIdleTimeoutMs": 300000,
+  "cacheWarming": "idle",
+  "quietStartup": "header",
+  "defaultProjectTrust": "never",
+  "enabledModels": [
+    "mock/*",
+    "copy/mock-chat:high",
+    "missing/*"
+  ],
+  "enableSkillCommands": false,
+  "skillPaths": [],
+  "promptPaths": [],
+  "themePaths": [],
+  "notices": {
+    "cacheMisses": true,
+    "cacheWarming": false,
+    "compactionCosts": false,
+    "reasoningDrops": false
+  },
+  "warnings": {},
+  "hideThinkingBlock": false,
+  "doubleEscapeAction": "tree",
+  "treeFilterMode": "default",
+  "packages": [],
+  "extensionPaths": [],
+  "terminalCapabilityOverrides": {}
+}

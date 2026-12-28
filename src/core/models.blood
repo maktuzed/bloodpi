@@ -1,0 +1,1321 @@
+namespace bloodpi.core.models
+
+// models.json parsing, model overrides, reference resolution, scoping and
+// thinking-level selection compatible with pi 1.12.0.
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidJson,
+    InvalidShape,
+    InvalidProvider,
+    InvalidModel,
+    DuplicateModel,
+    Io,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidJson => "invalid-models-json",
+        .InvalidShape => "invalid-models-shape",
+        .InvalidProvider => "invalid-model-provider",
+        .InvalidModel => "invalid-model-definition",
+        .DuplicateModel => "duplicate-model-id",
+        .Io => "models-io-error",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub path: str,
+    pub detail: str,
+}
+
+pub fn Error.class(e: Error) -> str {
+    match e.kind {
+        .InvalidJson => "config",
+        .InvalidShape => "config",
+        .InvalidProvider => "config",
+        .InvalidModel => "config",
+        .DuplicateModel => "config",
+        .Io => "io",
+    }
+}
+
+pub fn Error.format(e: Error) -> str {
+    "models error [${Error.class(e)}] ${e.kind.label()} path ${e.path}: ${e.detail}"
+}
+
+pub struct HeaderPair {
+    pub name: str,
+    pub value: str,
+}
+
+pub struct ModelDef {
+    pub id: str,
+    pub name: str,
+    pub provider: str,
+    pub api: str,
+    pub base_url: str,
+    pub reasoning: bool,
+    pub context_window: u64,
+    pub max_tokens: u64,
+}
+
+pub struct ModelOverride {
+    pub id: str,
+    pub name: Option<str>,
+    pub api: Option<str>,
+    pub base_url: Option<str>,
+    pub reasoning: Option<bool>,
+    pub context_window: Option<u64>,
+    pub max_tokens: Option<u64>,
+}
+
+pub struct ProviderConfig {
+    pub id: str,
+    pub name: str,
+    pub base_url: str,
+    pub api: str,
+    pub raw_api_key: Option<str>,
+    pub headers: Vec<HeaderPair>,
+    pub models: Vec<ModelDef>,
+    pub overrides: Vec<ModelOverride>,
+}
+
+pub struct ModelsFile {
+    pub path: str,
+    pub providers: Vec<ProviderConfig>,
+}
+
+const DEFAULT_CONTEXT_WINDOW: u64 = 128000
+const DEFAULT_MAX_TOKENS: u64 = 16384
+
+pub fn empty_models() -> ModelsFile {
+    ModelsFile { path: "", providers: [] }
+}
+
+pub fn model_key(model: ModelDef) -> str {
+    "${model.provider}/${model.id}"
+}
+
+fn normalize_path_text(path: str) -> str {
+    bloodpi.core.config.normalize_path_text(path)
+}
+
+fn strip_bom(text: str) -> str {
+    if text.len() >= 3 && text.byte(0) == 239 && text.byte(1) == 187 && text.byte(2) == 191 {
+        return text[3..text.len()].clone()
+    }
+    text.clone()
+}
+
+fn json_str(value: str) -> bloodpi.core.json.Value {
+    bloodpi.core.config.json_string(value)
+}
+
+fn json_num(value: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.config.json_number_u64(value)
+}
+
+fn parse_headers(value: bloodpi.core.json.Value, path: str, errors: Vec<Error>) -> Vec<HeaderPair> {
+    let out: Vec<HeaderPair> = []
+    match value.as_object() {
+        .Some(obj) => {
+            for i in 0..obj.keys.len() {
+                match obj.values[i].as_str() {
+                    .Some(text) => out.push(HeaderPair { name: obj.keys[i].clone(), value: text }),
+                    .None => (),
+                }
+            }
+        },
+        .None => (),
+    }
+    out
+}
+
+fn parse_override(id: str, value: bloodpi.core.json.Value) -> ModelOverride {
+    let mut_name: Option<str> = .None
+    let mut_api: Option<str> = .None
+    let mut_base_url: Option<str> = .None
+    let mut_reasoning: Option<bool> = .None
+    let mut_context: Option<u64> = .None
+    let mut_max: Option<u64> = .None
+    match value.clone() {
+        .Object(_) => {
+            mut_name = bloodpi.core.config.field_str(value, "name")
+            mut_api = bloodpi.core.config.field_str(value, "api")
+            mut_base_url = bloodpi.core.config.field_str(value, "baseUrl")
+            mut_reasoning = bloodpi.core.config.field_bool(value, "reasoning")
+            mut_context = bloodpi.core.config.field_u64(value, "contextWindow")
+            mut_max = bloodpi.core.config.field_u64(value, "maxTokens")
+        },
+        _ => (),
+    }
+    ModelOverride {
+        id: id.clone(),
+        name: mut_name,
+        api: mut_api,
+        base_url: mut_base_url,
+        reasoning: mut_reasoning,
+        context_window: mut_context,
+        max_tokens: mut_max,
+    }
+}
+
+fn apply_override(model: ModelDef, override: ModelOverride) -> ModelDef {
+    let out = model.clone()
+    match override.name {
+        .Some(value) => out.name = value.clone(),
+        .None => (),
+    }
+    match override.api {
+        .Some(value) => out.api = value.clone(),
+        .None => (),
+    }
+    match override.base_url {
+        .Some(value) => out.base_url = value.clone(),
+        .None => (),
+    }
+    match override.reasoning {
+        .Some(value) => out.reasoning = value,
+        .None => (),
+    }
+    match override.context_window {
+        .Some(value) => out.context_window = value,
+        .None => (),
+    }
+    match override.max_tokens {
+        .Some(value) => out.max_tokens = value,
+        .None => (),
+    }
+    out
+}
+
+fn parse_provider(id: str, value: bloodpi.core.json.Value, path: str, mut errors: Vec<Error>) -> Option<ProviderConfig> {
+    match value.clone() {
+        .Object(obj) => {
+            let name = bloodpi.core.config.field_str(value, "name") ?? id.clone()
+            let base_url = bloodpi.core.config.field_str(value, "baseUrl") ?? ""
+            let api = bloodpi.core.config.field_str(value, "api") ?? ""
+            let raw_api_key = bloodpi.core.config.field_str(value, "apiKey")
+            let headers: Vec<HeaderPair> = []
+            match bloodpi.core.config.field_object(value, "headers") {
+                .Some(header_value) => {
+                    let parsed_headers = parse_headers(header_value, path, errors)
+                    for header in parsed_headers {
+                        headers.push(header.clone())
+                    }
+                },
+                .None => (),
+            }
+            let overrides: Vec<ModelOverride> = []
+            match bloodpi.core.config.field_object(value, "modelOverrides") {
+                .Some(override_value) => match override_value.as_object() {
+                    .Some(override_obj) => {
+                        for i in 0..override_obj.keys.len() {
+                            overrides.push(parse_override(override_obj.keys[i].clone(), override_obj.values[i].clone()))
+                        }
+                    },
+                    .None => (),
+                },
+                .None => (),
+            }
+            let models: Vec<ModelDef> = []
+            let raw_models = bloodpi.core.config.field_array(value, "models")
+            for raw_model in raw_models {
+                match raw_model.clone() {
+                    .Object(_) => {
+                        let model_id = match bloodpi.core.config.field_str(raw_model, "id") {
+                            .Some(text) => text,
+                            .None => {
+                                errors.push(Error { kind: .InvalidModel, path: path.clone(), detail: "model entry is missing string id for provider ${id}" })
+                                continue
+                            },
+                        }
+                        let duplicate = false
+                        for existing in models {
+                            if existing.id == model_id {
+                                duplicate = true
+                            }
+                        }
+                        if duplicate {
+                            errors.push(Error { kind: .DuplicateModel, path: path.clone(), detail: "provider ${id} defines model ${model_id} more than once" })
+                            continue
+                        }
+                        let model_name = bloodpi.core.config.field_str(raw_model, "name") ?? model_id.clone()
+                        let model_api = bloodpi.core.config.field_str(raw_model, "api") ?? api.clone()
+                        let model_base = bloodpi.core.config.field_str(raw_model, "baseUrl") ?? base_url.clone()
+                        let reasoning = bloodpi.core.config.field_bool(raw_model, "reasoning") ?? false
+                        let context_window = bloodpi.core.config.field_u64(raw_model, "contextWindow") ?? DEFAULT_CONTEXT_WINDOW
+                        let max_tokens = bloodpi.core.config.field_u64(raw_model, "maxTokens") ?? DEFAULT_MAX_TOKENS
+                        let model = ModelDef {
+                            id: model_id.clone(),
+                            name: model_name,
+                            provider: id.clone(),
+                            api: model_api,
+                            base_url: model_base,
+                            reasoning: reasoning,
+                            context_window: context_window,
+                            max_tokens: max_tokens,
+                        }
+                        for override in overrides {
+                            if override.id == model_id {
+                                model = apply_override(model, override)
+                            }
+                        }
+                        models.push(model)
+                    },
+                    _ => errors.push(Error { kind: .InvalidModel, path: path.clone(), detail: "model entry for provider ${id} must be an object" }),
+                }
+            }
+            Option<ProviderConfig>.Some(ProviderConfig {
+                id: id.clone(),
+                name: name,
+                base_url: base_url,
+                api: api,
+                raw_api_key: raw_api_key,
+                headers: headers,
+                models: models,
+                overrides: overrides,
+            })
+        },
+        _ => {
+            errors.push(Error { kind: .InvalidProvider, path: path.clone(), detail: "provider ${id} must be an object" })
+            Option<ProviderConfig>.None
+        },
+    }
+}
+
+pub struct LoadOptions {
+    pub path: str,
+}
+
+pub struct LoadResult {
+    pub models: ModelsFile,
+    pub errors: Vec<Error>,
+}
+
+pub fn load_models(options: LoadOptions) -> LoadResult needs { std.sys.Fs } {
+    let path = options.path
+    let errors: Vec<Error> = []
+    let exists = try {
+        bloodpi.core.fs.exists(path)?
+    } catch {
+        bloodpi.core.fs.Error { .. } => false,
+    }
+    if !exists {
+        return LoadResult { models: empty_models(), errors: errors }
+    }
+    let text = try {
+        bloodpi.core.fs.read_text(path)?
+    } catch {
+        bloodpi.core.fs.Error { kind, detail, .. } => {
+            errors.push(Error { kind: .Io, path: path.clone(), detail: "${kind.label()}: ${detail}" })
+            return LoadResult { models: empty_models(), errors: errors }
+        },
+    }
+    let parsed = try {
+        bloodpi.core.json.parse(strip_bom(text))?
+    } catch {
+        bloodpi.core.json.Error { kind, offset, .. } => {
+            errors.push(Error { kind: .InvalidJson, path: path.clone(), detail: "JSON parse failed at byte ${offset} (${kind.label()})" })
+            return LoadResult { models: empty_models(), errors: errors }
+        },
+    }
+    match parsed.clone() {
+        .Object(_) => {
+            let providers_value = bloodpi.core.config.field_object(parsed, "providers")
+            let providers: Vec<ProviderConfig> = []
+            match providers_value {
+                .Some(value) => match value.as_object() {
+                    .Some(obj) => {
+                        for i in 0..obj.keys.len() {
+                            let provider_id = obj.keys[i].clone()
+                            match parse_provider(provider_id, obj.values[i].clone(), path, mut errors) {
+                                .Some(provider) => providers.push(provider),
+                                .None => (),
+                            }
+                        }
+                    },
+                    .None => (),
+                },
+                .None => (),
+            }
+            LoadResult {
+                models: ModelsFile { path: path.clone(), providers: providers },
+                errors: errors,
+            }
+        },
+        _ => {
+            errors.push(Error { kind: .InvalidShape, path: path.clone(), detail: "models.json root must be an object" })
+            LoadResult { models: empty_models(), errors: errors }
+        },
+    }
+}
+
+pub fn provider_by_id(file: ModelsFile, provider_id: str) -> Option<ProviderConfig> {
+    for provider in file.providers {
+        if provider.id == provider_id {
+            return .Some(provider.clone())
+        }
+    }
+    .None
+}
+
+pub fn all_models(file: ModelsFile) -> Vec<ModelDef> {
+    let out: Vec<ModelDef> = []
+    for provider in file.providers {
+        for model in provider.models {
+            out.push(model.clone())
+        }
+    }
+    out
+}
+
+pub fn provider_models(file: ModelsFile, provider_id: str) -> Vec<ModelDef> {
+    match provider_by_id(file, provider_id) {
+        .Some(provider) => provider.models.clone(),
+        .None => [],
+    }
+}
+
+pub fn model_by_id(file: ModelsFile, provider: str, model_id: str) -> Option<ModelDef> {
+    match provider_by_id(file, provider) {
+        .Some(prov) => {
+            for model in prov.models {
+                if model.id == model_id {
+                    return .Some(model.clone())
+                }
+            }
+            .None
+        },
+        .None => .None,
+    }
+}
+
+pub fn model_as_json(model: ModelDef) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "id", json_str(model.id))
+    bloodpi.core.json.Object.push(mut obj, "name", json_str(model.name))
+    bloodpi.core.json.Object.push(mut obj, "provider", json_str(model.provider))
+    bloodpi.core.json.Object.push(mut obj, "api", json_str(model.api))
+    bloodpi.core.json.Object.push(mut obj, "baseUrl", json_str(model.base_url))
+    bloodpi.core.json.Object.push(mut obj, "reasoning", bloodpi.core.config.json_bool(model.reasoning))
+    bloodpi.core.json.Object.push(mut obj, "contextWindow", json_num(model.context_window))
+    bloodpi.core.json.Object.push(mut obj, "maxTokens", json_num(model.max_tokens))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+pub fn models_json(models: Vec<ModelDef>) -> bloodpi.core.json.Value {
+    let items: Vec<bloodpi.core.json.Value> = []
+    for model in models {
+        items.push(model_as_json(model))
+    }
+    bloodpi.core.json.Value.Array(items)
+}
+
+// ---- Model reference resolution ----
+
+@derive(Copy, Eq)
+pub enum SuffixMode {
+    None,
+    Strict,
+    Lenient,
+}
+
+pub struct ModelReferenceRequest {
+    pub text: str,
+    pub provider: Option<str> = .None,
+    pub all_usable: bool = true,
+    pub usable_providers: Vec<str> = [],
+    pub thinking_suffix: SuffixMode = .Lenient,
+    pub fuzzy: bool = true,
+}
+
+@derive(Copy, Eq)
+pub enum ReferenceStatus {
+    Resolved,
+    Ambiguous,
+    NotFound,
+}
+
+pub struct ReferenceResult {
+    pub status: ReferenceStatus,
+    pub model: Option<ModelDef>,
+    pub candidates: Vec<ModelDef>,
+    pub thinking_level: Option<str>,
+    pub warning: Option<str>,
+    pub usable_count: u64,
+    pub target_provider: Option<str>,
+    pub target_model_id: Option<str>,
+    pub target_thinking_level: Option<str>,
+}
+
+fn is_thinking_level(text: str) -> bool {
+    text == "off" || text == "minimal" || text == "low" || text == "medium" || text == "high" || text == "xhigh" || text == "max"
+}
+
+fn split_thinking_suffix(text: str) -> Option<(str, str)> {
+    let idx = last_index_of(text, 58)
+    match idx {
+        .Some(colon) => {
+            let suffix = text[colon + 1..text.len()].clone()
+            if is_thinking_level(suffix) {
+                .Some((text[0..colon].clone(), suffix))
+            } else {
+                .None
+            }
+        },
+        .None => .None,
+    }
+}
+
+fn last_index_of(text: str, target: u8) -> Option<u64> {
+    let found: Option<u64> = .None
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == target {
+            found = .Some(i)
+        }
+        i = i + 1
+    }
+    found
+}
+
+fn find_slash_from(text: str, from: u64) -> Option<u64> {
+    let i = from
+    while i < text.len() {
+        if text.byte(i) == 47 {
+            return .Some(i)
+        }
+        i = i + 1
+    }
+    .None
+}
+
+struct ProviderSplit {
+    provider: str,
+    model_text: str,
+}
+
+fn split_provider_prefix(text: str, models: Vec<ModelDef>) -> Option<ProviderSplit> {
+    let lower_text = std.text.lower(text)
+    let best: Option<ProviderSplit> = .None
+    let best_len: u64 = 0
+    for model in models {
+        let provider = model.provider.clone()
+        let prefix = std.text.lower(provider).trim()
+        if prefix.len() == 0 {
+            continue
+        }
+        match find_slash_from(lower_text, prefix.len()) {
+            .Some(slash) => {
+                let sub = lower_text[0..slash].trim()
+                if sub != prefix {
+                    continue
+                }
+                if best_len >= prefix.len() {
+                    continue
+                }
+                let model_text = text[slash + 1..text.len()].trim()
+                if model_text.len() > 0 {
+                    best_len = prefix.len()
+                    best = .Some(ProviderSplit { provider: provider.clone(), model_text: model_text })
+                }
+            },
+            .None => (),
+        }
+    }
+    best
+}
+
+fn is_usable(req: ModelReferenceRequest, provider: str) -> bool {
+    if req.all_usable {
+        return true
+    }
+    for item in req.usable_providers {
+        if item == provider {
+            return true
+        }
+    }
+    false
+}
+
+fn same_model(a: ModelDef, b: ModelDef) -> bool {
+    a.provider == b.provider && a.id == b.id
+}
+
+fn select_reference(text: str, pool: Vec<ModelDef>, fuzzy: bool, req: ModelReferenceRequest) -> Option<ReferenceResult> {
+    let lower_text = std.text.lower(text)
+    let raw: Vec<ModelDef> = []
+    for model in pool {
+        if std.text.lower(model.id) == lower_text {
+            raw.push(model.clone())
+        }
+    }
+    let split = split_provider_prefix(text, pool)
+    let named: Option<ModelDef> = .None
+    match split.clone() {
+        .Some(parts) => {
+            let provider_models: Vec<ModelDef> = []
+            for model in pool {
+                if model.provider == parts.provider {
+                    provider_models.push(model.clone())
+                }
+            }
+            let lower_model_text = std.text.lower(parts.model_text)
+            for model in provider_models.clone() {
+                if std.text.lower(model.id) == lower_model_text {
+                    named = .Some(model.clone())
+                    break
+                }
+            }
+            if named.is_none() {
+                for model in raw.clone() {
+                    if model.provider == parts.provider {
+                        named = .Some(model.clone())
+                            break
+                    }
+                }
+            }
+            if named.is_none() && fuzzy {
+                let fmatches = fuzzy_matches(parts.model_text, provider_models)
+                match best_fuzzy_match(fmatches) {
+                    .Some(best) => {
+                        named = .Some(best.clone())
+                    },
+                    .None => (),
+                }
+            }
+        },
+        .None => (),
+    }
+    let others: Vec<ModelDef> = []
+    for model in raw.clone() {
+        let is_named = false
+        match named.clone() {
+            .Some(chosen) => {
+                if same_model(model, chosen) {
+                    is_named = true
+                }
+            },
+            .None => (),
+        }
+        if !is_named {
+            others.push(model.clone())
+        }
+    }
+    let candidates: Vec<ModelDef> = []
+    match named.clone() {
+        .Some(chosen) => candidates.push(chosen),
+        .None => (),
+    }
+    for other in others.clone() {
+        candidates.push(other.clone())
+    }
+    if candidates.len() == 0 {
+        return Option<ReferenceResult>.None
+    }
+    let provider_count: u64 = 0
+    let first_provider: str = ""
+    let multiple_providers: bool = false
+    for candidate in candidates.clone() {
+        if provider_count == 0 {
+            first_provider = candidate.provider.clone()
+            provider_count = 1
+        } else if candidate.provider != first_provider {
+            multiple_providers = true
+        }
+    }
+    let base_result = ReferenceResult {
+        status: .Resolved,
+        model: .None,
+        candidates: candidates.clone(),
+        thinking_level: .None,
+        warning: .None,
+        usable_count: 0,
+        target_provider: .None,
+        target_model_id: .None,
+        target_thinking_level: .None,
+    }
+    if !multiple_providers {
+        return .Some(ReferenceResult { status: .Resolved, model: .Some(candidates[0].clone()), ..base_result })
+    }
+    let usable_others: Vec<ModelDef> = []
+    for other in others_counts(candidates, named) {
+        if is_usable(req, other.provider) {
+            usable_others.push(other.clone())
+        }
+    }
+    match named.clone() {
+        .Some(chosen) => {
+            if is_usable(req, chosen.provider) {
+                return .Some(ReferenceResult { status: .Resolved, model: .Some(chosen), ..base_result })
+            }
+        },
+        .None => (),
+    }
+    if usable_others.len() == 1 {
+        return .Some(ReferenceResult { status: .Resolved, model: .Some(usable_others[0].clone()), ..base_result })
+    }
+    if usable_others.len() == 0 {
+        match named.clone() {
+            .Some(chosen) => return .Some(ReferenceResult { status: .Resolved, model: .Some(chosen), ..base_result }),
+            .None => (),
+        }
+    }
+    .Some(ReferenceResult {
+        status: .Ambiguous,
+        model: .None,
+        candidates: candidates,
+        thinking_level: .None,
+        warning: .None,
+        usable_count: usable_others.len(),
+        target_provider: .None,
+        target_model_id: .None,
+        target_thinking_level: .None,
+    })
+}
+
+fn others_counts(candidates: Vec<ModelDef>, named: Option<ModelDef>) -> Vec<ModelDef> {
+    let out: Vec<ModelDef> = []
+    let chosen_named: Vec<ModelDef> = []
+    match named {
+        .Some(chosen) => chosen_named.push(chosen.clone()),
+        .None => (),
+    }
+    for candidate in candidates {
+        let skip = false
+        if chosen_named.len() > 0 && same_model(candidate, chosen_named[0]) {
+            skip = true
+        }
+        if !skip {
+            out.push(candidate.clone())
+        }
+    }
+    out
+}
+
+fn fuzzy_matches(text: str, models: Vec<ModelDef>) -> Vec<ModelDef> {
+    let lower_text = std.text.lower(text)
+    let out: Vec<ModelDef> = []
+    for model in models {
+        let id_lower = std.text.lower(model.id)
+        let name_lower = std.text.lower(model.name)
+        if id_lower.contains(lower_text) || name_lower.contains(lower_text) {
+            out.push(model.clone())
+        }
+    }
+    out
+}
+
+fn is_alias_id(id: str) -> bool {
+    if id.ends_with("-latest") {
+        return true
+    }
+    if id.len() >= 9 {
+        let tail_start = id.len() - 9
+        if id.byte(tail_start) == 45 {
+            let digits = true
+            for i in tail_start + 1..id.len() {
+                let b = id.byte(i)
+                if b < 48 || b > 57 {
+                    digits = false
+                }
+            }
+            if digits {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn best_fuzzy_match(matches: Vec<ModelDef>) -> Option<ModelDef> {
+    if matches.len() == 0 {
+        return Option<ModelDef>.None
+    }
+    let aliases: Vec<ModelDef> = []
+    for model in matches {
+        if is_alias_id(model.id) {
+            aliases.push(model.clone())
+        }
+    }
+    let pool = if aliases.len() > 0 { aliases } else { matches }
+    let best = pool[0].clone()
+    for candidate in pool {
+        if candidate.id > best.id {
+            best = candidate.clone()
+        }
+    }
+    Option<ModelDef>.Some(best)
+}
+
+fn select_fuzzy(matches: Vec<ModelDef>, req: ModelReferenceRequest) -> Option<ReferenceResult> {
+    if matches.len() == 0 {
+        return Option<ReferenceResult>.None
+    }
+    let multiple_providers: bool = false
+    let first_provider: str = ""
+    let count: u64 = 0
+    for model in matches {
+        if count == 0 {
+            first_provider = model.provider.clone()
+            count = 1
+        } else if model.provider != first_provider {
+            multiple_providers = true
+        }
+    }
+    let usable_matches: Vec<ModelDef> = []
+    if multiple_providers {
+        for model in matches {
+            if is_usable(req, model.provider) {
+                usable_matches.push(model.clone())
+            }
+        }
+    }
+    let pool = if usable_matches.len() > 0 { usable_matches.clone() } else { matches.clone() }
+    let best = match best_fuzzy_match(pool) {
+        .Some(model) => model,
+        .None => return Option<ReferenceResult>.None,
+    }
+    let tied: Vec<ModelDef> = []
+    for model in pool {
+        if model.id == best.id {
+            tied.push(model.clone())
+        }
+    }
+    let tied_multiple: bool = false
+    let first: str = ""
+    let seen: u64 = 0
+    for model in tied {
+        if seen == 0 {
+            first = model.provider.clone()
+            seen = 1
+        } else if model.provider != first {
+            tied_multiple = true
+        }
+    }
+    if !tied_multiple {
+        return .Some(ReferenceResult {
+            status: .Resolved,
+            model: .Some(best),
+            candidates: [],
+            thinking_level: .None,
+            warning: .None,
+            usable_count: 0,
+            target_provider: .None,
+            target_model_id: .None,
+            target_thinking_level: .None,
+        })
+    }
+    let usable_count = if usable_matches.len() > 0 { tied.len() } else { 0 }
+    .Some(ReferenceResult {
+        status: .Ambiguous,
+        model: .None,
+        candidates: tied,
+        thinking_level: .None,
+        warning: .None,
+        usable_count: usable_count,
+        target_provider: .None,
+        target_model_id: .None,
+        target_thinking_level: .None,
+    })
+}
+
+fn with_thinking(mut result: ReferenceResult, level: str) -> ReferenceResult {
+    match result.status {
+        .Resolved => {
+            if result.warning.is_none() {
+                result.thinking_level = .Some(level.clone())
+            }
+        },
+        .Ambiguous => {
+            if result.warning.is_none() {
+                result.thinking_level = .Some(level.clone())
+            }
+        },
+        .NotFound => (),
+    }
+    result.clone()
+}
+
+fn resolve_text(text: str, req: ModelReferenceRequest, pool: Vec<ModelDef>) -> ReferenceResult {
+    let reference = select_reference(text, pool, req.fuzzy, req)
+    match reference {
+        .Some(result) => result,
+        .None => {
+            if req.fuzzy {
+                let matches = fuzzy_matches(text, pool)
+                match select_fuzzy(matches, req) {
+                    .Some(result) => return result,
+                    .None => (),
+                }
+            }
+            if req.thinking_suffix == .None {
+                return ReferenceResult {
+                    status: .NotFound,
+                    model: .None,
+                    candidates: [],
+                    thinking_level: .None,
+                    warning: .None,
+                    usable_count: 0,
+                    target_provider: .None,
+                    target_model_id: .None,
+                    target_thinking_level: .None,
+                }
+            }
+            match split_thinking_suffix(text) {
+                .Some((base, level)) => {
+                    let inner = resolve_text(base, req, pool)
+                    match inner.status {
+                        .Resolved => return with_thinking(mut inner, level),
+                        .Ambiguous => return with_thinking(mut inner, level),
+                        .NotFound => return inner,
+                    }
+                },
+                .None => (),
+            }
+            if req.thinking_suffix == .Strict {
+                return ReferenceResult {
+                    status: .NotFound,
+                    model: .None,
+                    candidates: [],
+                    thinking_level: .None,
+                    warning: .None,
+                    usable_count: 0,
+                    target_provider: .None,
+                    target_model_id: .None,
+                    target_thinking_level: .None,
+                }
+            }
+            match last_index_of(text, 58) {
+                .Some(colon) => {
+                    let suffix = text[colon + 1..text.len()].clone()
+                    let inner = resolve_text(text[0..colon].clone(), req, pool)
+                    match inner.status {
+                        .NotFound => inner,
+                        _ => {
+                            let result = inner
+                            result.thinking_level = .None
+                            if result.warning.is_none() {
+                                result.warning = .Some("Invalid thinking level \"${suffix}\" in pattern \"${text}\". Using default instead.")
+                            }
+                            result
+                        },
+                    }
+                },
+                .None => ReferenceResult {
+                    status: .NotFound,
+                    model: .None,
+                    candidates: [],
+                    thinking_level: .None,
+                    warning: .None,
+                    usable_count: 0,
+                    target_provider: .None,
+                    target_model_id: .None,
+                    target_thinking_level: .None,
+                },
+            }
+        },
+    }
+}
+
+pub fn resolve_model_reference(req: ModelReferenceRequest, models: Vec<ModelDef>) -> ReferenceResult {
+    let text = req.text.trim()
+    if text.len() == 0 {
+        return ReferenceResult {
+            status: .NotFound,
+            model: .None,
+            candidates: [],
+            thinking_level: .None,
+            warning: .None,
+            usable_count: 0,
+            target_provider: .None,
+            target_model_id: .None,
+            target_thinking_level: .None,
+        }
+    }
+    let constraint = match req.provider.clone() {
+        .Some(value) => Option<str>.Some(std.text.lower(value)),
+        .None => Option<str>.None,
+    }
+    let pool: Vec<ModelDef> = []
+    match constraint.clone() {
+        .Some(lower_provider) => {
+            for model in models.clone() {
+                if std.text.lower(model.provider) == lower_provider {
+                    pool.push(model.clone())
+                }
+            }
+        },
+        .None => {
+            for model in models {
+                pool.push(model.clone())
+            }
+        },
+    }
+    let result = resolve_text(text, req, pool)
+    if result.status != .NotFound {
+        return result
+    }
+    let split = split_provider_prefix(text, pool)
+    let anchor: Option<ModelDef> = .None
+    match constraint {
+        .Some(_) => {
+            if pool.len() > 0 {
+                anchor = .Some(pool[0].clone())
+            }
+        },
+        .None => match split.clone() {
+            .Some(parts) => {
+                for model in pool.clone() {
+                    if model.provider == parts.provider {
+                        anchor = .Some(model.clone())
+                        break
+                    }
+                }
+            },
+            .None => (),
+        },
+    }
+    match anchor {
+        .Some(anchor_model) => {
+            let model_text = match split {
+                .Some(parts) => parts.model_text,
+                .None => text.clone(),
+            }
+            let model_id = model_text.clone()
+            let thinking_level: Option<str> = .None
+            if req.thinking_suffix != .None {
+                match split_thinking_suffix(model_text) {
+                    .Some((base, level)) => {
+                        model_id = base
+                        thinking_level = .Some(level)
+                    },
+                    .None => (),
+                }
+            }
+            ReferenceResult {
+                status: .NotFound,
+                model: .None,
+                candidates: [],
+                thinking_level: .None,
+                warning: .None,
+                usable_count: 0,
+                target_provider: .Some(anchor_model.provider.clone()),
+                target_model_id: .Some(model_id),
+                target_thinking_level: thinking_level,
+            }
+        },
+        .None => result,
+    }
+}
+
+pub fn find_exact_model(models: Vec<ModelDef>, text: str) -> Option<ModelDef> {
+    let req = ModelReferenceRequest {
+        text: text.clone(),
+        thinking_suffix: .None,
+        fuzzy: false,
+    }
+    let result = resolve_model_reference(req, models)
+    match result.status {
+        .Resolved => result.model,
+        _ => Option<ModelDef>.None,
+    }
+}
+
+// ---- Model scope patterns ----
+
+
+pub struct ScopeDiagnostic {
+    pub code: str,
+    pub message: str,
+    pub pattern: str,
+}
+
+pub struct ScopedModel {
+    pub model: ModelDef,
+    pub thinking_level: Option<str>,
+}
+
+pub struct ScopeResult {
+    pub scoped_models: Vec<ScopedModel>,
+    pub diagnostics: Vec<ScopeDiagnostic>,
+}
+
+fn glob_match(pattern: str, text: str) -> bool {
+    glob_match_at(pattern, text, 0, 0)
+}
+
+fn glob_match_at(pattern: str, text: str, pi: u64, ti: u64) -> bool {
+    if pi >= pattern.len() {
+        return ti >= text.len()
+    }
+    let pc = pattern.byte(pi)
+    if pc == 42 {
+        // '*'
+        let next_ti = ti
+        while next_ti <= text.len() {
+            if glob_match_at(pattern, text, pi + 1, next_ti) {
+                return true
+            }
+            next_ti = next_ti + 1
+        }
+        return false
+    }
+    if ti >= text.len() {
+        return false
+    }
+    if pc == 63 {
+        return glob_match_at(pattern, text, pi + 1, ti + 1)
+    }
+    if pattern.byte(pi) != text.byte(ti) {
+        return false
+    }
+    glob_match_at(pattern, text, pi + 1, ti + 1)
+}
+
+fn scope_diag(code: str, message: str, pattern: str) -> ScopeDiagnostic {
+    ScopeDiagnostic { code: code.clone(), message: message.clone(), pattern: pattern.clone() }
+}
+
+fn add_scoped(mut scope: ScopeResult, model: ModelDef, thinking: Option<str>) -> ScopeResult {
+    for existing in scope.scoped_models.clone() {
+        if existing.model.provider == model.provider && existing.model.id == model.id {
+            return scope.clone()
+        }
+    }
+    scope.scoped_models.push(ScopedModel { model: model.clone(), thinking_level: thinking.clone() })
+    scope.clone()
+}
+
+pub fn resolve_model_scope(patterns: Vec<str>, models: Vec<ModelDef>) -> ScopeResult {
+    let result = ScopeResult { scoped_models: [], diagnostics: [] }
+    for pattern in patterns {
+        let has_glob = pattern.contains("*") || pattern.contains("?") || pattern.contains("[")
+        if has_glob {
+            let thinking_level: Option<str> = .None
+            let glob_pattern = pattern.clone()
+            match split_thinking_suffix(pattern) {
+                .Some((base, level)) => {
+                    thinking_level = .Some(level)
+                    glob_pattern = base
+                },
+                .None => (),
+            }
+            let req = ModelReferenceRequest {
+                text: glob_pattern.clone(),
+                thinking_suffix: .None,
+                fuzzy: false,
+            }
+            let exact = resolve_model_reference(req, models)
+            let matches: Vec<ModelDef> = []
+            match exact.status {
+                .Resolved => match exact.model {
+                    .Some(model) => matches.push(model),
+                    .None => (),
+                },
+                .Ambiguous => {
+                    for model in exact.candidates {
+                        matches.push(model.clone())
+                    }
+                    let providers = providers_sorted(matches)
+                    result.diagnostics.push(scope_diag("ambiguous", ambiguous_message(pattern, providers), pattern))
+                },
+                .NotFound => {
+                    let lower_pattern = std.text.lower(glob_pattern)
+                    for mi in 0..models.len() {
+                        let model = models[mi].clone()
+                        let provider_id = std.text.lower("${model.provider}/${model.id}")
+                        let bare_id = std.text.lower(model.id)
+                        if glob_match(lower_pattern, provider_id) || glob_match(lower_pattern, bare_id) {
+                            matches.push(model.clone())
+                        }
+                    }
+                },
+            }
+            if matches.len() == 0 {
+                result.diagnostics.push(scope_diag("no-match", "No models match pattern \"${pattern}\"", pattern))
+            }
+            for model in matches {
+                result = add_scoped(mut result, model, thinking_level)
+            }
+            continue
+        }
+        let req = ModelReferenceRequest {
+            text: pattern.clone(),
+            thinking_suffix: .Lenient,
+            fuzzy: true,
+        }
+        let resolved = resolve_model_reference(req, models)
+        match resolved.status {
+            .NotFound => {
+                result.diagnostics.push(scope_diag("no-match", "No models match pattern \"${pattern}\"", pattern))
+            },
+            .Ambiguous => {
+                match resolved.warning {
+                    .Some(warning) => result.diagnostics.push(scope_diag("invalid-thinking-level", warning, pattern)),
+                    .None => (),
+                }
+                let providers = providers_sorted(resolved.candidates)
+                result.diagnostics.push(scope_diag("ambiguous", ambiguous_message(pattern, providers), pattern))
+                for model in resolved.candidates {
+                    result = add_scoped(mut result, model, resolved.thinking_level)
+                }
+            },
+            .Resolved => {
+                match resolved.warning {
+                    .Some(warning) => result.diagnostics.push(scope_diag("invalid-thinking-level", warning, pattern)),
+                    .None => (),
+                }
+                match resolved.model {
+                    .Some(model) => {
+                        result = add_scoped(mut result, model, resolved.thinking_level)
+                    },
+                    .None => (),
+                }
+            },
+        }
+    }
+    result
+}
+
+fn providers_sorted(models: Vec<ModelDef>) -> Vec<str> {
+    let providers: Vec<str> = []
+    for model in models {
+        let found = false
+        for existing in providers {
+            if existing == model.provider {
+                found = true
+            }
+        }
+        if !found {
+            providers.push(model.provider.clone())
+        }
+    }
+    providers.sort()
+    providers
+}
+
+fn ambiguous_message(pattern: str, providers: Vec<str>) -> str {
+    let joined = std.text.join(providers, ", ")
+    "Pattern \"${pattern}\" matches several providers: ${joined}. Use provider/id to choose one."
+}
+
+pub fn references_json(results: Vec<ModelReferenceResultView>) -> bloodpi.core.json.Value {
+    let items: Vec<bloodpi.core.json.Value> = []
+    for view in results.clone() {
+        let item = view.clone()
+        let obj = bloodpi.core.json.Object.new()
+        bloodpi.core.json.Object.push(mut obj, "text", json_str(item.text))
+        match item.status {
+            .Resolved => {
+                bloodpi.core.json.Object.push(mut obj, "status", json_str("resolved"))
+                bloodpi.core.json.Object.push(mut obj, "model", match item.model_key { .Some(value) => json_str(value), .None => bloodpi.core.json.Value.Null })
+                bloodpi.core.json.Object.push(mut obj, "thinkingLevel", match item.thinking_level { .Some(value) => json_str(value), .None => bloodpi.core.json.Value.Null })
+                bloodpi.core.json.Object.push(mut obj, "warning", match item.warning { .Some(value) => json_str(value), .None => bloodpi.core.json.Value.Null })
+            },
+            .Ambiguous => {
+                bloodpi.core.json.Object.push(mut obj, "status", json_str("ambiguous"))
+                bloodpi.core.json.Object.push(mut obj, "candidates", bloodpi.core.json.Value.Array(item.candidates.clone()))
+                bloodpi.core.json.Object.push(mut obj, "usableCount", json_num(item.usable_count))
+                bloodpi.core.json.Object.push(mut obj, "warning", match item.warning { .Some(value) => json_str(value), .None => bloodpi.core.json.Value.Null })
+            },
+            .NotFound => {
+                bloodpi.core.json.Object.push(mut obj, "status", json_str("not-found"))
+                bloodpi.core.json.Object.push(mut obj, "target", match item.target { .Some(value) => json_str(value), .None => bloodpi.core.json.Value.Null })
+            },
+        }
+        items.push(bloodpi.core.json.Value.Object(obj))
+    }
+    bloodpi.core.json.Value.Array(items)
+}
+
+pub struct ModelReferenceResultView {
+    pub text: str,
+    pub status: ReferenceStatus,
+    pub model_key: Option<str>,
+    pub thinking_level: Option<str>,
+    pub warning: Option<str>,
+    pub candidates: Vec<bloodpi.core.json.Value>,
+    pub usable_count: u64,
+    pub target: Option<str>,
+}
+
+// ---- Thinking level and default selection ----
+
+pub fn valid_thinking_level(level: str) -> bool {
+    is_thinking_level(level)
+}
+
+pub fn thinking_for_model(settings: bloodpi.core.config.Settings, model: ModelDef, explicit: Option<str>) -> str {
+    match explicit {
+        .Some(level) => return level.clone(),
+        .None => (),
+    }
+    match bloodpi.core.config.model_thinking_level(settings, model.provider, model.id) {
+        .Some(level) => return level.clone(),
+        .None => (),
+    }
+    match bloodpi.core.config.default_thinking_level(settings) {
+        .Some(level) => return level.clone(),
+        .None => (),
+    }
+    "medium"
+}
+
+pub fn default_model(settings: bloodpi.core.config.Settings, models: Vec<ModelDef>) -> Option<ModelDef> {
+    let provider = bloodpi.core.config.default_provider(settings)
+    let model_id = bloodpi.core.config.default_model(settings)
+    match provider {
+        .Some(provider_id) => match model_id {
+            .Some(target) => {
+                match model_by_id(ModelsFile { path: "", providers: [ProviderConfig {
+                    id: provider_id.clone(),
+                    name: provider_id.clone(),
+                    base_url: "",
+                    api: "",
+                    raw_api_key: .None,
+                    headers: [],
+                    models: models.clone(),
+                    overrides: [],
+                }] }, provider_id, target) {
+                    .Some(found) => .Some(found),
+                    .None => {
+                        match find_exact_model(models, "${provider_id}/${target}") {
+                            .Some(found) => .Some(found),
+                            .None => .None,
+                        }
+                    },
+                }
+            },
+            .None => {
+                for model in models.clone() {
+                    if model.provider == provider_id {
+                        return .Some(model.clone())
+                    }
+                }
+                .None
+            },
+        },
+        .None => match model_id {
+            .Some(text) => find_exact_model(models, text),
+            .None => .None,
+        },
+    }
+}
+
+pub fn errors_json(errors: Vec<Error>) -> bloodpi.core.json.Value {
+    let items: Vec<bloodpi.core.json.Value> = []
+    for e in errors {
+        let obj = bloodpi.core.json.Object.new()
+        bloodpi.core.json.Object.push(mut obj, "path", bloodpi.core.config.json_string(e.path))
+        bloodpi.core.json.Object.push(mut obj, "class", bloodpi.core.config.json_string(e.kind.label()))
+        bloodpi.core.json.Object.push(mut obj, "message", bloodpi.core.config.json_string(e.detail))
+        items.push(bloodpi.core.json.Value.Object(obj))
+    }
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "errors", bloodpi.core.json.Value.Array(items))
+    bloodpi.core.json.Value.Object(obj)
+}

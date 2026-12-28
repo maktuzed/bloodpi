@@ -1,0 +1,16 @@
+{
+  "defaultProvider": "mock",
+  "defaultModel": "mock-chat",
+  "defaultThinkingLevel": "high",
+  "theme": "custom-theme",
+  "defaultTools": ["read", "bash"],
+  "modelThinkingLevels": {"mock/mock-chat": "low"},
+  "enabledModels": ["mock/*", "copy/mock-chat:high", "missing/*"],
+  "compaction": {"reserveTokens": 1000},
+  "notices": {"cacheMisses": true},
+  "queueMode": "all",
+  "websockets": true,
+  "quietStartup": "header",
+  "defaultProjectTrust": "never",
+  "enableSkillCommands": false
+}

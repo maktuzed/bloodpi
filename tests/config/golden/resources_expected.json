@@ -1,0 +1,170 @@
+{
+  "agentsFiles": [
+    {
+      "path": "tests/config/fixtures/agent/AGENTS.md",
+      "content": "Global agent instructions.\n"
+    },
+    {
+      "path": "tests/config/fixtures/AGENTS.md",
+      "content": "Parent fixture instructions.\n"
+    },
+    {
+      "path": "tests/config/fixtures/project/AGENTS.override.md",
+      "content": "Project override instructions.\n"
+    }
+  ],
+  "skills": {
+    "skills": [
+      {
+        "name": "ancestor-skill",
+        "description": "Skill from ancestor .agents directory.",
+        "filePath": "tests/config/fixtures/.agents/skills/ancestor-skill/SKILL.md",
+        "disableModelInvocation": false
+      },
+      {
+        "name": "Bad_Name",
+        "description": "Skill with invalid name.",
+        "filePath": "tests/config/fixtures/agent/skills/bad-name/SKILL.md",
+        "disableModelInvocation": false
+      },
+      {
+        "name": "hidden",
+        "description": "Hidden skill for explicit invocation.",
+        "filePath": "tests/config/fixtures/agent/skills/hidden/SKILL.md",
+        "disableModelInvocation": true
+      },
+      {
+        "name": "home-skill",
+        "description": "Skill from user home .agents directory.",
+        "filePath": "tests/config/fixtures/home/.agents/skills/home-skill/SKILL.md",
+        "disableModelInvocation": false
+      },
+      {
+        "name": "cwd-skill",
+        "description": "Skill from cwd .agents directory.",
+        "filePath": "tests/config/fixtures/project/.agents/skills/cwd-skill/SKILL.md",
+        "disableModelInvocation": false
+      },
+      {
+        "name": "alpha",
+        "description": "Alpha skill from project.",
+        "filePath": "tests/config/fixtures/project/.pi/skills/alpha/SKILL.md",
+        "disableModelInvocation": false
+      },
+      {
+        "name": "project-skill",
+        "description": "Project-only skill.",
+        "filePath": "tests/config/fixtures/project/.pi/skills/project-skill/SKILL.md",
+        "disableModelInvocation": false
+      }
+    ],
+    "diagnostics": [
+      {
+        "type": "collision",
+        "message": "name \"alpha\" collision",
+        "path": "tests/config/fixtures/agent/skills/alpha/SKILL.md",
+        "collision": {
+          "resourceType": "skill",
+          "name": "alpha",
+          "winnerPath": "tests/config/fixtures/project/.pi/skills/alpha/SKILL.md",
+          "loserPath": "tests/config/fixtures/agent/skills/alpha/SKILL.md"
+        }
+      },
+      {
+        "type": "warning",
+        "message": "name contains invalid characters (must be lowercase a-z, 0-9, hyphens only)",
+        "path": "tests/config/fixtures/agent/skills/bad-name/SKILL.md"
+      },
+      {
+        "type": "warning",
+        "message": "description is required",
+        "path": "tests/config/fixtures/agent/skills/broken/SKILL.md"
+      }
+    ]
+  },
+  "prompts": {
+    "prompts": [
+      {
+        "name": "check",
+        "description": "Check project status.",
+        "argumentHint": null,
+        "content": "Check project status.\n\nRun all checks carefully.\n",
+        "filePath": "tests/config/fixtures/project/.pi/prompts/check.md"
+      },
+      {
+        "name": "review",
+        "description": "Review changes from project.",
+        "argumentHint": "[scope]",
+        "content": "Review the project changes.\n\nScope: $1\nRest: ${@:2}\nAll: $ARGUMENTS\nDefault: ${1:-everything}",
+        "filePath": "tests/config/fixtures/project/.pi/prompts/review.md"
+      }
+    ],
+    "diagnostics": [
+      {
+        "type": "collision",
+        "message": "name \"review\" collision",
+        "path": "tests/config/fixtures/agent/prompts/review.md",
+        "collision": {
+          "resourceType": "prompt",
+          "name": "review",
+          "winnerPath": "tests/config/fixtures/project/.pi/prompts/review.md",
+          "loserPath": "tests/config/fixtures/agent/prompts/review.md"
+        }
+      }
+    ]
+  },
+  "themes": {
+    "themes": [
+      {
+        "name": "custom-theme",
+        "appearance": "dark",
+        "sourcePath": "tests/config/fixtures/project/.pi/themes/custom-theme.json"
+      },
+      {
+        "name": "project-only",
+        "appearance": "light",
+        "sourcePath": "tests/config/fixtures/project/.pi/themes/project-only.json"
+      }
+    ],
+    "diagnostics": [
+      {
+        "type": "collision",
+        "message": "name \"custom-theme\" collision",
+        "path": "tests/config/fixtures/agent/themes/custom-theme.json",
+        "collision": {
+          "resourceType": "theme",
+          "name": "custom-theme",
+          "winnerPath": "tests/config/fixtures/project/.pi/themes/custom-theme.json",
+          "loserPath": "tests/config/fixtures/agent/themes/custom-theme.json"
+        }
+      }
+    ]
+  },
+  "systemPrompt": {
+    "text": "Project system prompt."
+  },
+  "appendSystemPrompt": {
+    "text": "Project append prompt."
+  },
+  "expansions": {
+    "args": [
+      "two words",
+      "three",
+      "four five"
+    ],
+    "reviewExpanded": "Review the project changes.\n\nScope: two words\nRest: three four five\nAll: two words three four five\nDefault: two words",
+    "reviewDefaults": "Review the project changes.\n\nScope: \nRest: \nAll: \nDefault: everything",
+    "checkExpanded": "Check project status.\n\nRun all checks carefully.\n",
+    "unknownPrompt": "/unknown arg",
+    "reviewPrompt": "Review the project changes.\n\nScope: two words\nRest: three\nAll: two words three\nDefault: two words"
+  },
+  "systemPromptSections": {
+    "preamble": "Project system prompt.",
+    "addendum": "<addendum>\nProject append prompt.\n</addendum>",
+    "project_context": "<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"tests/config/fixtures/agent/AGENTS.md\">\nGlobal agent instructions.\n\n</project_instructions>\n\n<project_instructions path=\"tests/config/fixtures/AGENTS.md\">\nParent fixture instructions.\n\n</project_instructions>\n\n<project_instructions path=\"tests/config/fixtures/project/AGENTS.override.md\">\nProject override instructions.\n\n</project_instructions>\n</project_context>",
+    "skills": "<skills>\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when the task matches its description.\nResolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.\n\n<available_skills>\n  <skill>\n    <name>ancestor-skill</name>\n    <description>Skill from ancestor .agents directory.</description>\n    <location>tests/config/fixtures/.agents/skills/ancestor-skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>Bad_Name</name>\n    <description>Skill with invalid name.</description>\n    <location>tests/config/fixtures/agent/skills/bad-name/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>home-skill</name>\n    <description>Skill from user home .agents directory.</description>\n    <location>tests/config/fixtures/home/.agents/skills/home-skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>cwd-skill</name>\n    <description>Skill from cwd .agents directory.</description>\n    <location>tests/config/fixtures/project/.agents/skills/cwd-skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>alpha</name>\n    <description>Alpha skill from project.</description>\n    <location>tests/config/fixtures/project/.pi/skills/alpha/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>project-skill</name>\n    <description>Project-only skill.</description>\n    <location>tests/config/fixtures/project/.pi/skills/project-skill/SKILL.md</location>\n  </skill>\n</available_skills>\n</skills>",
+    "model": "<model>\nYou are powered by the model Mock Chat 2 (id: mock-chat-2, provider: mock).\n</model>",
+    "cwd": "<cwd>\ntests/config/fixtures/project\n</cwd>"
+  },
+  "skillsPrompt": "The following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when the task matches its description.\nResolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.\n\n<available_skills>\n  <skill>\n    <name>ancestor-skill</name>\n    <description>Skill from ancestor .agents directory.</description>\n    <location>tests/config/fixtures/.agents/skills/ancestor-skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>Bad_Name</name>\n    <description>Skill with invalid name.</description>\n    <location>tests/config/fixtures/agent/skills/bad-name/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>home-skill</name>\n    <description>Skill from user home .agents directory.</description>\n    <location>tests/config/fixtures/home/.agents/skills/home-skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>cwd-skill</name>\n    <description>Skill from cwd .agents directory.</description>\n    <location>tests/config/fixtures/project/.agents/skills/cwd-skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>alpha</name>\n    <description>Alpha skill from project.</description>\n    <location>tests/config/fixtures/project/.pi/skills/alpha/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>project-skill</name>\n    <description>Project-only skill.</description>\n    <location>tests/config/fixtures/project/.pi/skills/project-skill/SKILL.md</location>\n  </skill>\n</available_skills>"
+}

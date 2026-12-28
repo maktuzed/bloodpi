@@ -1,0 +1,1135 @@
+namespace bloodpi.core.config
+
+// Layered pi settings: global agent settings, project .pi settings under trust,
+// safe migration of legacy keys, deep merge, and reference-compatible accessors.
+// Secrets never enter diagnostics or formatting.
+
+const CONFIG_DIR_NAME: str = ".pi"
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    InvalidJson,
+    InvalidShape,
+    Io,
+}
+
+pub fn ErrorKind.label(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidJson => "invalid-settings-json",
+        .InvalidShape => "invalid-settings-shape",
+        .Io => "settings-io-error",
+    }
+}
+
+pub struct Error {
+    pub kind: ErrorKind,
+    pub scope: str,
+    pub path: str,
+    pub detail: str,
+}
+
+pub fn Error.name(kind: ErrorKind) -> str {
+    match kind {
+        .InvalidJson => "SyntaxError",
+        .InvalidShape => "TypeError",
+        .Io => "Error",
+    }
+}
+
+pub fn Error.class(e: Error) -> str {
+    match e.kind {
+        .InvalidJson => "config",
+        .InvalidShape => "config",
+        .Io => "io",
+    }
+}
+
+pub fn Error.format(e: Error) -> str {
+    "settings error [${Error.class(e)}] ${e.kind.label()} (${e.scope}) path ${e.path}: ${e.detail}"
+}
+
+pub struct Env {
+    pub entries: Vec<str>,
+}
+
+pub fn Env.empty() -> Env {
+    Env { entries: [] }
+}
+
+pub fn Env.from_pairs(pairs: Vec<str>) -> Env {
+    Env { entries: pairs.clone() }
+}
+
+pub fn Env.with(e: Env, key: str, value: str) -> Env {
+    let out: Vec<str> = []
+    let prefix = "${key}="
+    let replaced = false
+    for entry in e.entries {
+        if entry.starts_with(prefix) {
+            if !replaced {
+                out.push("${key}=${value}")
+                replaced = true
+            }
+        } else {
+            out.push(entry.clone())
+        }
+    }
+    if !replaced {
+        out.push("${key}=${value}")
+    }
+    Env { entries: out }
+}
+
+pub fn Env.get(e: Env, key: str) -> Option<str> {
+    let prefix = "${key}="
+    for entry in e.entries {
+        if entry.starts_with(prefix) && entry.len() >= prefix.len() {
+            return .Some(entry[prefix.len()..entry.len()].clone())
+        }
+    }
+    .None
+}
+
+pub fn Env.has(e: Env, key: str) -> bool {
+    match Env.get(e, key) {
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+// Null-safe path helpers used for fixture-relative paths. They collapse duplicate
+// slashes, "." and ".." segments without touching the filesystem.
+pub fn path_join(base: str, child: str) -> str {
+    if base.len() == 0 {
+        return normalize_path_text(child)
+    }
+    if child.len() == 0 {
+        return normalize_path_text(base)
+    }
+    if child.byte(0) == 47 {
+        return normalize_path_text(child)
+    }
+    normalize_path_text("${base}/${child}")
+}
+
+pub fn parent_dir(path: str) -> str {
+    let normalized = normalize_path_text(path)
+    let end = normalized.len()
+    while end > 0 {
+        let b = normalized.byte(end - 1)
+        if b == 47 {
+            break
+        }
+        end = end - 1
+    }
+    if end == 0 {
+        return "."
+    }
+    if end == 1 {
+        return "/"
+    }
+    normalized[0..end - 1].clone()
+}
+
+pub fn normalize_path_text(path: str) -> str {
+    let absolute = path.len() > 0 && path.byte(0) == 47
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= path.len() {
+        if i == path.len() || path.byte(i) == 47 {
+            if i > start {
+                let piece = path[start..i].clone()
+                if piece == "." {
+                    ()
+                } else if piece == ".." {
+                    if parts.len() > 0 && parts[parts.len() - 1] != ".." {
+                        let _popped: Option<str> = try {
+                            .Some(parts.pop()?)
+                        } catch {
+                            std.NotFound { .. } => Option<str>.None,
+                        }
+                    } else if !absolute {
+                        parts.push(piece)
+                    }
+                } else {
+                    parts.push(piece)
+                }
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    let joined = std.text.join(parts, "/")
+    if absolute {
+        if joined.len() == 0 {
+            return "/"
+        }
+        return "/${joined}"
+    }
+    if joined.len() == 0 {
+        return "."
+    }
+    joined
+}
+
+pub fn json_string(value: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.String(value.clone())
+}
+
+pub fn json_bool(value: bool) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Bool(value)
+}
+
+pub fn json_number_text(raw: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: raw.clone() })
+}
+
+pub fn json_number_u64(value: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${value}" })
+}
+
+pub fn json_string_array(values: Vec<str>) -> bloodpi.core.json.Value {
+    let items: Vec<bloodpi.core.json.Value> = []
+    for value in values {
+        items.push(json_string(value))
+    }
+    bloodpi.core.json.Value.Array(items)
+}
+
+pub fn value_str(v: bloodpi.core.json.Value) -> Option<str> {
+    v.as_str()
+}
+
+pub fn value_bool(v: bloodpi.core.json.Value) -> Option<bool> {
+    v.as_bool()
+}
+
+pub fn value_u64(v: bloodpi.core.json.Value) -> Option<u64> {
+    match v.as_number_text() {
+        .Some(raw) => parse_u64_opt(raw),
+        .None => .None,
+    }
+}
+
+priv fn parse_u64_opt(raw: str) -> Option<u64> {
+    try {
+        .Some(std.text.parse_u64(raw)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+pub fn field(v: bloodpi.core.json.Value, key: str) -> Option<bloodpi.core.json.Value> {
+    v.get(key)
+}
+
+pub fn field_str(v: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match field(v, key) {
+        .Some(inner) => inner.as_str(),
+        .None => .None,
+    }
+}
+
+pub fn field_bool(v: bloodpi.core.json.Value, key: str) -> Option<bool> {
+    match field(v, key) {
+        .Some(inner) => inner.as_bool(),
+        .None => .None,
+    }
+}
+
+pub fn field_u64(v: bloodpi.core.json.Value, key: str) -> Option<u64> {
+    match field(v, key) {
+        .Some(inner) => value_u64(inner),
+        .None => .None,
+    }
+}
+
+pub fn field_array(v: bloodpi.core.json.Value, key: str) -> Vec<bloodpi.core.json.Value> {
+    match field(v, key) {
+        .Some(inner) => match inner.as_array() {
+            .Some(items) => items,
+            .None => [],
+        },
+        .None => [],
+    }
+}
+
+pub fn field_object(v: bloodpi.core.json.Value, key: str) -> Option<bloodpi.core.json.Value> {
+    match field(v, key) {
+        .Some(inner) => match inner.as_object() {
+            .Some(_) => .Some(inner),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn empty_object() -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Object(bloodpi.core.json.Object.new())
+}
+
+priv fn set_field(mut obj: bloodpi.core.json.Object, key: str, value: bloodpi.core.json.Value) {
+    for i in 0..obj.keys.len() {
+        if obj.keys[i] == key {
+            obj.values[i] = value.clone()
+            return
+        }
+    }
+    bloodpi.core.json.Object.push(mut obj, key, value)
+}
+
+priv fn remove_field(mut obj: bloodpi.core.json.Object, key: str) -> bloodpi.core.json.Object {
+    let next = bloodpi.core.json.Object.new()
+    for i in 0..obj.keys.len() {
+        if obj.keys[i] != key {
+            bloodpi.core.json.Object.push(mut next, obj.keys[i], obj.values[i].clone())
+        }
+    }
+    next
+}
+
+priv fn migrate_layer(value: bloodpi.core.json.Value) -> bloodpi.core.json.Value {
+    match value.clone() {
+        .Object(obj) => {
+            let has_queue = bloodpi.core.json.Object.get(obj, "queueMode").is_some()
+            let has_steer = bloodpi.core.json.Object.get(obj, "steeringMode").is_some()
+            let has_ws = bloodpi.core.json.Object.get(obj, "websockets").is_some()
+            let has_transport = bloodpi.core.json.Object.get(obj, "transport").is_some()
+            let out = bloodpi.core.json.Object.new()
+            let queue_value = bloodpi.core.json.Object.get(obj, "queueMode")
+            let ws_value = bloodpi.core.json.Object.get(obj, "websockets")
+            let ws_bool: Option<bool> = match ws_value.clone() {
+                .Some(inner) => inner.as_bool(),
+                .None => Option<bool>.None,
+            }
+            for i in 0..obj.keys.len() {
+                let key = obj.keys[i].clone()
+                if key == "queueMode" && has_queue && !has_steer {
+                    continue
+                }
+                if key == "websockets" && has_ws && !has_transport && ws_bool.is_some() {
+                    continue
+                }
+                bloodpi.core.json.Object.push(mut out, key, obj.values[i].clone())
+            }
+            if has_queue && !has_steer {
+                match queue_value {
+                    .Some(inner) => bloodpi.core.json.Object.push(mut out, "steeringMode", inner),
+                    .None => (),
+                }
+            }
+            if has_ws && !has_transport {
+                match ws_bool {
+                    .Some(true) => bloodpi.core.json.Object.push(mut out, "transport", json_string("websocket")),
+                    .Some(false) => bloodpi.core.json.Object.push(mut out, "transport", json_string("sse")),
+                    .None => (),
+                }
+            }
+            bloodpi.core.json.Value.Object(out)
+        },
+        other => other.clone(),
+    }
+}
+
+pub fn deep_merge(base: bloodpi.core.json.Value, overrides: bloodpi.core.json.Value) -> bloodpi.core.json.Value {
+    match base.clone() {
+        .Object(base_obj) => match overrides.clone() {
+            .Object(override_obj) => {
+                let out = base_obj.clone()
+                for i in 0..override_obj.keys.len() {
+                    let key = override_obj.keys[i].clone()
+                    let ov = override_obj.values[i].clone()
+                    if key == "defaultTools" {
+                        match bloodpi.core.json.Object.get(base_obj, key) {
+                            .Some(bv) => {
+                                let merged = merge_default_tools(bv, ov)
+                                set_field(mut out, key, merged)
+                            },
+                            .None => set_field(mut out, key, ov),
+                        }
+                    } else {
+                        match bloodpi.core.json.Object.get(base_obj, key) {
+                            .Some(bv) => set_field(mut out, key, deep_merge(bv, ov)),
+                            .None => set_field(mut out, key, ov),
+                        }
+                    }
+                }
+                bloodpi.core.json.Value.Object(out)
+            },
+            _ => overrides.clone(),
+        },
+        _ => overrides.clone(),
+    }
+}
+
+priv fn is_tool_modifier(entry: bloodpi.core.json.Value) -> bool {
+    match entry.as_str() {
+        .Some(text) => {
+            text.len() > 0 && (text.byte(0) == 43 || text.byte(0) == 45)
+        },
+        .None => false,
+    }
+}
+
+priv fn merge_default_tools(base: bloodpi.core.json.Value, overrides: bloodpi.core.json.Value) -> bloodpi.core.json.Value {
+    match base.as_array() {
+        .Some(base_items) => match overrides.as_array() {
+            .Some(override_items) => {
+                let all_modifiers = override_items.len() > 0
+                for item in override_items {
+                    if !is_tool_modifier(item) {
+                        all_modifiers = false
+                    }
+                }
+                if !all_modifiers {
+                    return overrides.clone()
+                }
+                let out: Vec<bloodpi.core.json.Value> = []
+                for item in base_items {
+                    out.push(item.clone())
+                }
+                for item in override_items {
+                    out.push(item.clone())
+                }
+                bloodpi.core.json.Value.Array(out)
+            },
+            .None => overrides.clone(),
+        },
+        .None => overrides.clone(),
+    }
+}
+
+pub fn defaults_json() -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "defaultTools", json_string_array(["read", "bash", "edit", "write"]))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+pub struct SettingsRequest {
+    pub cwd: str,
+    pub agent_dir: str,
+    pub project_trusted: bool,
+}
+
+pub struct Settings {
+    pub global: bloodpi.core.json.Value,
+    pub project: bloodpi.core.json.Value,
+    pub merged: bloodpi.core.json.Value,
+    pub trusted: bool,
+    pub errors: Vec<Error>,
+}
+
+pub struct LoadSettingsResult {
+    pub settings: Settings,
+    pub errors: Vec<Error>,
+}
+
+priv fn read_layer(scope: str, path: str, errors: Vec<Error>) -> LoadSettingsResult needs { std.sys.Fs } {
+    let out_errors = errors.clone()
+    let global_exists = try {
+        bloodpi.core.fs.exists(path)?
+    } catch {
+        bloodpi.core.fs.Error { .. } => false,
+    }
+    if !global_exists {
+        return LoadSettingsResult {
+            settings: Settings { global: empty_object(), project: empty_object(), merged: empty_object(), trusted: false, errors: [] },
+            errors: out_errors.clone(),
+        }
+    }
+    let text_result = try {
+        bloodpi.core.fs.read_text(path)?
+    } catch {
+        bloodpi.core.fs.Error { kind, detail, .. } => {
+            out_errors.push(Error { kind: .Io, scope: scope.clone(), path: path.clone(), detail: "${kind.label()}: ${detail}" })
+            return LoadSettingsResult {
+                settings: Settings { global: empty_object(), project: empty_object(), merged: empty_object(), trusted: false, errors: out_errors.clone() },
+                errors: out_errors.clone(),
+            }
+        },
+    }
+    let stripped = strip_bom(text_result)
+    let parsed = try {
+        bloodpi.core.json.parse(stripped)?
+    } catch {
+        bloodpi.core.json.Error { kind, offset, detail, .. } => {
+            let line: u64 = 1
+            let column: u64 = 1
+            let limit = if offset < stripped.len() { offset } else { stripped.len() }
+            for i in 0..limit {
+                if stripped.byte(i) == 10 {
+                    line = line + 1
+                    column = 1
+                } else {
+                    column = column + 1
+                }
+            }
+            let message = if kind == bloodpi.core.json.ErrorKind.InvalidSyntax {
+                "Expected double-quoted property name in JSON at position ${offset} (line ${line} column ${column})"
+            } else {
+                "Unexpected token in JSON at position ${offset} (line ${line} column ${column})"
+            }
+            out_errors.push(Error {
+                kind: .InvalidJson,
+                scope: scope.clone(),
+                path: path.clone(),
+                detail: message,
+            })
+            return LoadSettingsResult {
+                settings: Settings { global: empty_object(), project: empty_object(), merged: empty_object(), trusted: false, errors: out_errors.clone() },
+                errors: out_errors.clone(),
+            }
+        },
+    }
+    match parsed {
+        .Object(_) => {
+            let migrated = migrate_layer(parsed)
+            LoadSettingsResult {
+                settings: Settings { global: migrated, project: empty_object(), merged: empty_object(), trusted: false, errors: [] },
+                errors: out_errors.clone(),
+            }
+        },
+        _ => {
+            out_errors.push(Error {
+                kind: .InvalidShape,
+                scope: scope.clone(),
+                path: path.clone(),
+                detail: "settings root must be a JSON object",
+            })
+            LoadSettingsResult {
+                settings: Settings { global: empty_object(), project: empty_object(), merged: empty_object(), trusted: false, errors: out_errors.clone() },
+                errors: out_errors.clone(),
+            }
+        },
+    }
+}
+
+priv fn strip_bom(text: str) -> str {
+    if text.len() >= 3 && text.byte(0) == 239 && text.byte(1) == 187 && text.byte(2) == 191 {
+        return text[3..text.len()].clone()
+    }
+    text.clone()
+}
+
+pub fn load_settings(req: SettingsRequest) -> LoadSettingsResult needs { std.sys.Fs } {
+    let errors: Vec<Error> = []
+    let global_path = path_join(req.agent_dir, "settings.json")
+    let global_result = read_layer("global", global_path, errors)
+    let global_errors = global_result.errors
+    let global = global_result.settings.global
+    let project = empty_object()
+    let project_errors = global_errors
+    if req.project_trusted {
+        let project_path = path_join(path_join(req.cwd, CONFIG_DIR_NAME), "settings.json")
+        let project_result = read_layer("project", project_path, project_errors)
+        project_errors = project_result.errors
+        project = project_result.settings.global
+    }
+    let merged = deep_merge(global, project)
+    let settings = Settings {
+        global: global,
+        project: project,
+        merged: merged,
+        trusted: req.project_trusted,
+        errors: project_errors,
+    }
+    let errs = settings.errors.clone()
+    LoadSettingsResult { settings: settings, errors: errs }
+}
+
+pub fn load_settings_relaxed(req: SettingsRequest) -> Settings needs { std.sys.Fs } {
+    let result = load_settings(req)
+    result.settings
+}
+
+pub fn raw(settings: Settings) -> bloodpi.core.json.Value {
+    settings.merged.clone()
+}
+
+pub fn global_raw(settings: Settings) -> bloodpi.core.json.Value {
+    settings.global.clone()
+}
+
+pub fn project_raw(settings: Settings) -> bloodpi.core.json.Value {
+    settings.project.clone()
+}
+
+pub fn get_str_setting(settings: Settings, key: str, fallback: str) -> str {
+    match field_str(settings.merged, key) {
+        .Some(value) => value,
+        .None => fallback,
+    }
+}
+
+pub fn get_optional_str(settings: Settings, key: str) -> Option<str> {
+    field_str(settings.merged, key)
+}
+
+pub fn get_bool_setting(settings: Settings, key: str, fallback: bool) -> bool {
+    match field_bool(settings.merged, key) {
+        .Some(value) => value,
+        .None => fallback,
+    }
+}
+
+pub fn default_provider(settings: Settings) -> Option<str> {
+    get_optional_str(settings, "defaultProvider")
+}
+
+pub fn default_model(settings: Settings) -> Option<str> {
+    get_optional_str(settings, "defaultModel")
+}
+
+pub fn default_thinking_level(settings: Settings) -> Option<str> {
+    get_optional_str(settings, "defaultThinkingLevel")
+}
+
+pub fn model_thinking_level(settings: Settings, provider: str, model_id: str) -> Option<str> {
+    match field_object(settings.merged, "modelThinkingLevels") {
+        .Some(table) => field_str(table, "${provider}/${model_id}"),
+        .None => .None,
+    }
+}
+
+pub fn model_thinking_levels_json(settings: Settings) -> bloodpi.core.json.Value {
+    match field_object(settings.merged, "modelThinkingLevels") {
+        .Some(table) => table,
+        .None => empty_object(),
+    }
+}
+
+pub fn theme_setting(settings: Settings) -> Option<str> {
+    match field_str(settings.merged, "theme") {
+        .Some(value) => .Some(value),
+        .None => .None,
+    }
+}
+
+pub fn theme_name(settings: Settings) -> Option<str> {
+    match theme_setting(settings) {
+        .Some(value) => {
+            if value.contains("/") {
+                .None
+            } else {
+                .Some(value)
+            }
+        },
+        .None => .None,
+    }
+}
+
+pub fn default_project_trust(settings: Settings) -> str {
+    match field_str(settings.global, "defaultProjectTrust") {
+        .Some(value) => {
+            if value == "always" || value == "never" {
+                value
+            } else {
+                "ask"
+            }
+        },
+        .None => "ask",
+    }
+}
+
+pub fn steering_mode(settings: Settings) -> str {
+    get_str_setting(settings, "steeringMode", "one-at-a-time")
+}
+
+pub fn follow_up_mode(settings: Settings) -> str {
+    get_str_setting(settings, "followUpMode", "one-at-a-time")
+}
+
+pub fn transport(settings: Settings) -> str {
+    get_str_setting(settings, "transport", "auto")
+}
+
+pub fn quiet_startup(settings: Settings) -> Option<bloodpi.core.json.Value> {
+    match field(settings.merged, "quietStartup") {
+        .Some(value) => match value.as_bool() {
+            .Some(true) => .Some(json_bool(true)),
+            .None => match value.as_str() {
+                .Some(text) => {
+                    if text == "header" {
+                        .Some(json_string("header"))
+                    } else {
+                        .Some(json_bool(false))
+                    }
+                },
+                .None => .Some(json_bool(false)),
+            },
+            .Some(false) => .Some(json_bool(false)),
+        },
+        .None => .Some(json_bool(false)),
+    }
+}
+
+pub fn enable_skill_commands(settings: Settings) -> bool {
+    get_bool_setting(settings, "enableSkillCommands", true)
+}
+
+pub fn hide_thinking_block(settings: Settings) -> bool {
+    get_bool_setting(settings, "hideThinkingBlock", false)
+}
+
+pub fn double_escape_action(settings: Settings) -> str {
+    get_str_setting(settings, "doubleEscapeAction", "tree")
+}
+
+pub fn tree_filter_mode(settings: Settings) -> str {
+    let mode = get_str_setting(settings, "treeFilterMode", "default")
+    if mode == "default" || mode == "no-tools" || mode == "user-only" || mode == "labeled-only" || mode == "all" {
+        return mode
+    }
+    "default"
+}
+
+pub fn cache_warming_mode(settings: Settings) -> str {
+    match field_str(settings.global, "cacheWarming") {
+        .Some(mode) => {
+            if mode == "off" || mode == "streaming" || mode == "idle" {
+                mode
+            } else {
+                "idle"
+            }
+        },
+        .None => "idle",
+    }
+}
+
+pub fn session_dir(settings: Settings) -> Option<str> {
+    match field_str(settings.merged, "sessionDir") {
+        .Some(value) => {
+            if value.len() == 0 {
+                .Some(value)
+            } else {
+                .Some(normalize_path_text(value))
+            }
+        },
+        .None => .None,
+    }
+}
+
+pub fn enabled_models(settings: Settings) -> Option<bloodpi.core.json.Value> {
+    field(settings.merged, "enabledModels")
+}
+
+pub fn packages(settings: Settings) -> bloodpi.core.json.Value {
+    match field(settings.merged, "packages") {
+        .Some(value) => value,
+        .None => bloodpi.core.json.Value.Array([]),
+    }
+}
+
+pub fn extension_paths(settings: Settings) -> bloodpi.core.json.Value {
+    match field(settings.merged, "extensions") {
+        .Some(value) => value,
+        .None => bloodpi.core.json.Value.Array([]),
+    }
+}
+
+pub fn skill_paths(settings: Settings) -> bloodpi.core.json.Value {
+    match field(settings.merged, "skills") {
+        .Some(value) => value,
+        .None => bloodpi.core.json.Value.Array([]),
+    }
+}
+
+pub fn prompt_paths(settings: Settings) -> bloodpi.core.json.Value {
+    match field(settings.merged, "prompts") {
+        .Some(value) => value,
+        .None => bloodpi.core.json.Value.Array([]),
+    }
+}
+
+pub fn theme_paths(settings: Settings) -> bloodpi.core.json.Value {
+    match field(settings.merged, "themes") {
+        .Some(value) => value,
+        .None => bloodpi.core.json.Value.Array([]),
+    }
+}
+
+pub fn thinking_budgets(settings: Settings) -> Option<bloodpi.core.json.Value> {
+    field(settings.merged, "thinkingBudgets")
+}
+
+pub fn terminal_capability_overrides(settings: Settings) -> bloodpi.core.json.Value {
+    match field_object(settings.merged, "terminalCapabilityOverrides") {
+        .Some(value) => value,
+        .None => empty_object(),
+    }
+}
+
+pub fn warnings_json(settings: Settings) -> bloodpi.core.json.Value {
+    match field_object(settings.merged, "warnings") {
+        .Some(value) => value,
+        .None => empty_object(),
+    }
+}
+
+pub fn notices_json(settings: Settings) -> bloodpi.core.json.Value {
+    let base = base_notices()
+    match field_object(settings.merged, "notices") {
+        .Some(value) => deep_merge(base, value),
+        .None => base,
+    }
+}
+
+priv fn base_notices() -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "cacheMisses", json_bool(false))
+    bloodpi.core.json.Object.push(mut obj, "cacheWarming", json_bool(false))
+    bloodpi.core.json.Object.push(mut obj, "compactionCosts", json_bool(false))
+    bloodpi.core.json.Object.push(mut obj, "reasoningDrops", json_bool(false))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+priv fn tools_is_modifier(v: bloodpi.core.json.Value) -> bool {
+    is_tool_modifier(v)
+}
+
+pub fn resolve_default_tools(entries: Vec<bloodpi.core.json.Value>) -> bloodpi.core.json.Value {
+    let plain: Vec<str> = []
+    let modifiers: Vec<str> = []
+    for entry in entries {
+        match entry.as_str() {
+            .Some(text) => {
+                if tools_is_modifier(entry) {
+                    modifiers.push(text)
+                } else {
+                    plain.push(text)
+                }
+            },
+            .None => (),
+        }
+    }
+    let tools: Vec<str> = []
+    if plain.len() > 0 || entries.len() == 0 {
+        for item in plain {
+            tools.push(item.clone())
+        }
+    } else {
+        for item in ["read", "bash", "edit", "write"] {
+            tools.push(item.clone())
+        }
+    }
+    for entry in modifiers {
+        let name = entry[1..entry.len()].clone()
+        let index: Option<u64> = .None
+        for i in 0..tools.len() {
+            if tools[i] == name {
+                index = .Some(i)
+            }
+        }
+        if entry.byte(0) == 43 {
+            if index.is_none() && name.len() > 0 {
+                tools.push(name)
+            }
+        } else if entry.byte(0) == 45 {
+            match index {
+                .Some(i) => {
+                    let _removed: Option<str> = try {
+                        .Some(tools.remove(i)?)
+                    } catch {
+                        std.NotFound { .. } => Option<str>.None,
+                    }
+                },
+                .None => (),
+            }
+        }
+    }
+    json_string_array(tools)
+}
+
+pub fn default_tools(settings: Settings) -> Option<bloodpi.core.json.Value> {
+    match field(settings.merged, "defaultTools") {
+        .Some(value) => match value.as_array() {
+            .Some(items) => {
+                let strings: Vec<bloodpi.core.json.Value> = []
+                for item in items {
+                    match item.as_str() {
+                        .Some(_) => strings.push(item.clone()),
+                        .None => (),
+                    }
+                }
+                .Some(resolve_default_tools(strings))
+            },
+            .None => .Some(resolve_default_tools([])),
+        },
+        .None => .None,
+    }
+}
+
+pub fn compaction_settings(settings: Settings) -> bloodpi.core.json.Value {
+    compaction_for(settings, .None)
+}
+
+pub fn compaction_for(settings: Settings, model_key: Option<str>) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "enabled", json_bool(compaction_enabled(settings)))
+    bloodpi.core.json.Object.push(mut obj, "reserveTokens", json_number_u64(compaction_token_setting(settings, "reserveTokens", model_key, 16384)))
+    bloodpi.core.json.Object.push(mut obj, "keepRecentTokens", json_number_u64(compaction_token_setting(settings, "keepRecentTokens", model_key, 20000)))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+pub fn compaction_enabled(settings: Settings) -> bool {
+    match field_object(settings.merged, "compaction") {
+        .Some(compaction) => {
+            match field_bool(compaction, "enabled") {
+                .Some(value) => value,
+                .None => true,
+            }
+        },
+        .None => true,
+    }
+}
+
+pub fn compaction_reserve_tokens(settings: Settings, model_key: Option<str>) -> u64 {
+    compaction_token_setting(settings, "reserveTokens", model_key, 16384)
+}
+
+pub fn compaction_keep_recent_tokens(settings: Settings, model_key: Option<str>) -> u64 {
+    compaction_token_setting(settings, "keepRecentTokens", model_key, 20000)
+}
+
+priv fn compaction_token_setting(settings: Settings, field_name: str, model_key: Option<str>, fallback: u64) -> u64 {
+    match field_object(settings.merged, "compaction") {
+        .Some(compaction) => {
+            let ordinary = field_u64(compaction, field_name)
+            match model_key {
+                .Some(key) => match field_object(compaction, "modelOverrides") {
+                    .Some(overrides) => match field_object(overrides, key) {
+                        .Some(entry) => match field_u64(entry, field_name) {
+                            .Some(value) => value,
+                            .None => match ordinary {
+                                .Some(value) => value,
+                                .None => fallback,
+                            },
+                        },
+                        .None => match ordinary {
+                            .Some(value) => value,
+                            .None => fallback,
+                        },
+                    },
+                    .None => match ordinary {
+                        .Some(value) => value,
+                        .None => fallback,
+                    },
+                },
+                .None => match ordinary {
+                    .Some(value) => value,
+                    .None => fallback,
+                },
+            }
+        },
+        .None => fallback,
+    }
+}
+
+pub fn branch_summary_settings(settings: Settings) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    let reserve: u64 = 16384
+    let skip = false
+    match field_object(settings.merged, "branchSummary") {
+        .Some(section) => {
+            match field_u64(section, "reserveTokens") {
+                .Some(value) => reserve = value,
+                .None => (),
+            }
+            match field_bool(section, "skipPrompt") {
+                .Some(value) => skip = value,
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    bloodpi.core.json.Object.push(mut obj, "reserveTokens", json_number_u64(reserve))
+    bloodpi.core.json.Object.push(mut obj, "skipPrompt", json_bool(skip))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+pub fn branch_summary_skip_prompt(settings: Settings) -> bool {
+    match field_object(settings.merged, "branchSummary") {
+        .Some(section) => match field_bool(section, "skipPrompt") {
+            .Some(value) => value,
+            .None => false,
+        },
+        .None => false,
+    }
+}
+
+pub fn retry_enabled(settings: Settings) -> bool {
+    match field_object(settings.merged, "retry") {
+        .Some(section) => match field_bool(section, "enabled") {
+            .Some(value) => value,
+            .None => true,
+        },
+        .None => true,
+    }
+}
+
+pub fn retry_settings(settings: Settings) -> bloodpi.core.json.Value {
+    let enabled = retry_enabled(settings)
+    let max_retries: u64 = 3
+    let base_delay: u64 = 2000
+    let max_agent: u64 = 60000
+    match field_object(settings.merged, "retry") {
+        .Some(section) => {
+            match field_u64(section, "maxRetries") {
+                .Some(value) => max_retries = value,
+                .None => (),
+            }
+            match field_u64(section, "baseDelayMs") {
+                .Some(value) => base_delay = value,
+                .None => (),
+            }
+            match field_u64(section, "maxAgentDelayMs") {
+                .Some(value) => max_agent = value,
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "enabled", json_bool(enabled))
+    bloodpi.core.json.Object.push(mut obj, "maxRetries", json_number_u64(max_retries))
+    bloodpi.core.json.Object.push(mut obj, "baseDelayMs", json_number_u64(base_delay))
+    bloodpi.core.json.Object.push(mut obj, "maxAgentDelayMs", json_number_u64(max_agent))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+pub fn provider_retry_settings(settings: Settings) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    let timeout: Option<u64> = .None
+    let max_retries: Option<u64> = .None
+    let max_delay: u64 = 60000
+    match field_object(settings.merged, "retry") {
+        .Some(retry) => {
+            match field_object(retry, "provider") {
+                .Some(provider) => {
+                    timeout = field_u64(provider, "timeoutMs")
+                    max_retries = field_u64(provider, "maxRetries")
+                    match field_u64(provider, "maxRetryDelayMs") {
+                        .Some(value) => max_delay = value,
+                        .None => (),
+                    }
+                },
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    match timeout {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "timeoutMs", json_number_u64(value)),
+        .None => (),
+    }
+    match max_retries {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "maxRetries", json_number_u64(value)),
+        .None => (),
+    }
+    bloodpi.core.json.Object.push(mut obj, "maxRetryDelayMs", json_number_u64(max_delay))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+pub fn http_idle_timeout_ms(settings: Settings) -> u64 {
+    match field(settings.merged, "httpIdleTimeoutMs") {
+        .Some(value) => match value_u64(value) {
+            .Some(number) => number,
+            .None => 300000,
+        },
+        .None => 300000,
+    }
+}
+
+pub fn effective_json(settings: Settings) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "raw", settings.merged)
+    bloodpi.core.json.Object.push(mut obj, "global", settings.global)
+    bloodpi.core.json.Object.push(mut obj, "project", settings.project)
+    match theme_name(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "theme", json_string(value)),
+        .None => bloodpi.core.json.Object.push(mut obj, "theme", bloodpi.core.json.Value.Null),
+    }
+    match theme_setting(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "themeSetting", json_string(value)),
+        .None => bloodpi.core.json.Object.push(mut obj, "themeSetting", bloodpi.core.json.Value.Null),
+    }
+    match default_provider(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "defaultProvider", json_string(value)),
+        .None => bloodpi.core.json.Object.push(mut obj, "defaultProvider", bloodpi.core.json.Value.Null),
+    }
+    match default_model(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "defaultModel", json_string(value)),
+        .None => bloodpi.core.json.Object.push(mut obj, "defaultModel", bloodpi.core.json.Value.Null),
+    }
+    match default_thinking_level(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "defaultThinkingLevel", json_string(value)),
+        .None => bloodpi.core.json.Object.push(mut obj, "defaultThinkingLevel", bloodpi.core.json.Value.Null),
+    }
+    bloodpi.core.json.Object.push(mut obj, "modelThinkingLevels", model_thinking_levels_json(settings))
+    match default_tools(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "defaultTools", value),
+        .None => bloodpi.core.json.Object.push(mut obj, "defaultTools", bloodpi.core.json.Value.Null),
+    }
+    bloodpi.core.json.Object.push(mut obj, "steeringMode", json_string(steering_mode(settings)))
+    bloodpi.core.json.Object.push(mut obj, "followUpMode", json_string(follow_up_mode(settings)))
+    bloodpi.core.json.Object.push(mut obj, "transport", json_string(transport(settings)))
+    bloodpi.core.json.Object.push(mut obj, "compaction", compaction_settings(settings))
+    bloodpi.core.json.Object.push(mut obj, "compactionEnabled", json_bool(compaction_enabled(settings)))
+    bloodpi.core.json.Object.push(mut obj, "compactionReserveTokens", json_number_u64(compaction_reserve_tokens(settings, .None)))
+    bloodpi.core.json.Object.push(mut obj, "compactionKeepRecentTokens", json_number_u64(compaction_keep_recent_tokens(settings, .None)))
+    bloodpi.core.json.Object.push(mut obj, "branchSummary", branch_summary_settings(settings))
+    bloodpi.core.json.Object.push(mut obj, "branchSummarySkipPrompt", json_bool(branch_summary_skip_prompt(settings)))
+    bloodpi.core.json.Object.push(mut obj, "retry", retry_settings(settings))
+    bloodpi.core.json.Object.push(mut obj, "providerRetry", provider_retry_settings(settings))
+    bloodpi.core.json.Object.push(mut obj, "retryEnabled", json_bool(retry_enabled(settings)))
+    bloodpi.core.json.Object.push(mut obj, "httpIdleTimeoutMs", json_number_u64(http_idle_timeout_ms(settings)))
+    bloodpi.core.json.Object.push(mut obj, "cacheWarming", json_string(cache_warming_mode(settings)))
+    match quiet_startup(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "quietStartup", value),
+        .None => bloodpi.core.json.Object.push(mut obj, "quietStartup", bloodpi.core.json.Value.Null),
+    }
+    bloodpi.core.json.Object.push(mut obj, "defaultProjectTrust", json_string(default_project_trust(settings)))
+    match session_dir(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "sessionDir", json_string(value)),
+        .None => bloodpi.core.json.Object.push(mut obj, "sessionDir", bloodpi.core.json.Value.Null),
+    }
+    match enabled_models(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "enabledModels", value),
+        .None => bloodpi.core.json.Object.push(mut obj, "enabledModels", bloodpi.core.json.Value.Null),
+    }
+    bloodpi.core.json.Object.push(mut obj, "enableSkillCommands", json_bool(enable_skill_commands(settings)))
+    bloodpi.core.json.Object.push(mut obj, "skillPaths", skill_paths(settings))
+    bloodpi.core.json.Object.push(mut obj, "promptPaths", prompt_paths(settings))
+    bloodpi.core.json.Object.push(mut obj, "themePaths", theme_paths(settings))
+    bloodpi.core.json.Object.push(mut obj, "notices", notices_json(settings))
+    bloodpi.core.json.Object.push(mut obj, "warnings", warnings_json(settings))
+    bloodpi.core.json.Object.push(mut obj, "hideThinkingBlock", json_bool(hide_thinking_block(settings)))
+    bloodpi.core.json.Object.push(mut obj, "doubleEscapeAction", json_string(double_escape_action(settings)))
+    bloodpi.core.json.Object.push(mut obj, "treeFilterMode", json_string(tree_filter_mode(settings)))
+    bloodpi.core.json.Object.push(mut obj, "packages", packages(settings))
+    bloodpi.core.json.Object.push(mut obj, "extensionPaths", extension_paths(settings))
+    match thinking_budgets(settings) {
+        .Some(value) => bloodpi.core.json.Object.push(mut obj, "thinkingBudgets", value),
+        .None => (),
+    }
+    bloodpi.core.json.Object.push(mut obj, "terminalCapabilityOverrides", terminal_capability_overrides(settings))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+pub fn errors_json(errors: Vec<Error>) -> bloodpi.core.json.Value {
+    let items: Vec<bloodpi.core.json.Value> = []
+    for e in errors {
+        let obj = bloodpi.core.json.Object.new()
+        bloodpi.core.json.Object.push(mut obj, "scope", json_string(e.scope))
+        bloodpi.core.json.Object.push(mut obj, "path", json_string(e.path))
+        bloodpi.core.json.Object.push(mut obj, "name", json_string(Error.name(e.kind)))
+        bloodpi.core.json.Object.push(mut obj, "class", json_string(e.kind.label()))
+        bloodpi.core.json.Object.push(mut obj, "message", json_string(e.detail))
+        items.push(bloodpi.core.json.Value.Object(obj))
+    }
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "errors", bloodpi.core.json.Value.Array(items))
+    bloodpi.core.json.Value.Object(obj)
+}

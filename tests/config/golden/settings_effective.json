@@ -1,0 +1,172 @@
+{
+  "raw": {
+    "defaultProvider": "mock",
+    "defaultModel": "mock-chat-2",
+    "defaultThinkingLevel": "high",
+    "theme": "light",
+    "defaultTools": [
+      "read",
+      "bash",
+      "+find",
+      "-bash"
+    ],
+    "modelThinkingLevels": {
+      "mock/mock-chat": "low"
+    },
+    "enabledModels": [
+      "mock/*",
+      "copy/mock-chat:high",
+      "missing/*"
+    ],
+    "compaction": {
+      "reserveTokens": 1000,
+      "keepRecentTokens": 500,
+      "modelOverrides": {
+        "mock/mock-chat": {
+          "reserveTokens": 2048
+        }
+      }
+    },
+    "notices": {
+      "cacheMisses": true,
+      "cacheWarming": true
+    },
+    "quietStartup": "header",
+    "defaultProjectTrust": "always",
+    "enableSkillCommands": false,
+    "steeringMode": "all",
+    "transport": "websocket",
+    "sessionDir": "sessions",
+    "queueMode": "one-at-a-time",
+    "websockets": false
+  },
+  "global": {
+    "defaultProvider": "mock",
+    "defaultModel": "mock-chat",
+    "defaultThinkingLevel": "high",
+    "theme": "custom-theme",
+    "defaultTools": [
+      "read",
+      "bash"
+    ],
+    "modelThinkingLevels": {
+      "mock/mock-chat": "low"
+    },
+    "enabledModels": [
+      "mock/*",
+      "copy/mock-chat:high",
+      "missing/*"
+    ],
+    "compaction": {
+      "reserveTokens": 1000
+    },
+    "notices": {
+      "cacheMisses": true
+    },
+    "quietStartup": "header",
+    "defaultProjectTrust": "never",
+    "enableSkillCommands": false,
+    "steeringMode": "all",
+    "transport": "websocket"
+  },
+  "project": {
+    "theme": "light",
+    "defaultModel": "mock-chat-2",
+    "defaultTools": [
+      "+find",
+      "-bash"
+    ],
+    "compaction": {
+      "keepRecentTokens": 500,
+      "modelOverrides": {
+        "mock/mock-chat": {
+          "reserveTokens": 2048
+        }
+      }
+    },
+    "notices": {
+      "cacheWarming": true
+    },
+    "sessionDir": "sessions",
+    "defaultProjectTrust": "always",
+    "steeringMode": "all",
+    "queueMode": "one-at-a-time",
+    "websockets": false,
+    "transport": "websocket"
+  },
+  "theme": "light",
+  "themeSetting": "light",
+  "defaultProvider": "mock",
+  "defaultModel": "mock-chat-2",
+  "defaultThinkingLevel": "high",
+  "modelThinkingLevels": {
+    "mock/mock-chat": "low"
+  },
+  "defaultTools": [
+    "read",
+    "find"
+  ],
+  "steeringMode": "all",
+  "followUpMode": "one-at-a-time",
+  "transport": "websocket",
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 1000,
+    "keepRecentTokens": 500
+  },
+  "compactionMockChat": {
+    "enabled": true,
+    "reserveTokens": 2048,
+    "keepRecentTokens": 500
+  },
+  "compactionMockChat2": {
+    "enabled": true,
+    "reserveTokens": 1000,
+    "keepRecentTokens": 500
+  },
+  "compactionEnabled": true,
+  "compactionReserveTokens": 1000,
+  "compactionKeepRecentTokens": 500,
+  "branchSummary": {
+    "reserveTokens": 16384,
+    "skipPrompt": false
+  },
+  "branchSummarySkipPrompt": false,
+  "retry": {
+    "enabled": true,
+    "maxRetries": 3,
+    "baseDelayMs": 2000,
+    "maxAgentDelayMs": 60000
+  },
+  "providerRetry": {
+    "maxRetryDelayMs": 60000
+  },
+  "retryEnabled": true,
+  "httpIdleTimeoutMs": 300000,
+  "cacheWarming": "idle",
+  "quietStartup": "header",
+  "defaultProjectTrust": "never",
+  "sessionDir": "sessions",
+  "enabledModels": [
+    "mock/*",
+    "copy/mock-chat:high",
+    "missing/*"
+  ],
+  "enableSkillCommands": false,
+  "skillPaths": [],
+  "promptPaths": [],
+  "themePaths": [],
+  "notices": {
+    "cacheMisses": true,
+    "cacheWarming": true,
+    "compactionCosts": false,
+    "reasoningDrops": false
+  },
+  "warnings": {},
+  "hideThinkingBlock": false,
+  "doubleEscapeAction": "tree",
+  "treeFilterMode": "default",
+  "packages": [],
+  "extensionPaths": [],
+  "terminalCapabilityOverrides": {}
+}

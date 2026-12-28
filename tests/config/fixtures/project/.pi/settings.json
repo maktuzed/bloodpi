@@ -1,0 +1,13 @@
+{
+  "theme": "light",
+  "defaultModel": "mock-chat-2",
+  "defaultTools": ["+find", "-bash"],
+  "compaction": {"keepRecentTokens": 500, "modelOverrides": {"mock/mock-chat": {"reserveTokens": 2048}}},
+  "notices": {"cacheWarming": true},
+  "sessionDir": "sessions",
+  "defaultProjectTrust": "always",
+  "steeringMode": "all",
+  "queueMode": "one-at-a-time",
+  "websockets": false,
+  "transport": "websocket"
+}

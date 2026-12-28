@@ -1,0 +1,29 @@
+{
+  "providers": {
+    "mock": {
+      "name": "Mock Provider",
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "api": "openai-completions",
+      "apiKey": "$MOCK_API_KEY",
+      "headers": {"X-Mock": "${MOCK_HEADER}", "X-Mode": "fixture"},
+      "models": [
+        {"id": "mock-chat", "name": "Mock Chat", "contextWindow": 8192, "maxTokens": 1024, "reasoning": true},
+        {"id": "mock-chat-2", "name": "Mock Chat 2", "contextWindow": 16384, "maxTokens": 2048, "reasoning": false}
+      ],
+      "modelOverrides": {
+        "mock-chat": {"name": "Mock Chat Override", "contextWindow": 4096}
+      }
+    },
+    "copy": {
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "api": "openai-completions",
+      "models": [{"id": "mock-chat", "name": "Copy Chat"}]
+    },
+    "literal": {
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "api": "openai-completions",
+      "apiKey": "fixture-models-literal",
+      "models": [{"id": "literal-model", "name": "Literal"}]
+    }
+  }
+}
