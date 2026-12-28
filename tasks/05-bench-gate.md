@@ -2,7 +2,7 @@
 id: "05"
 title: "Implement the honest bench gate, baseline and planted-slow failure"
 priority: P0
-status: pending
+status: done
 depends_on: ["G04"]
 gate_out: G05
 tz: ["§3 FR-17, FR-20; §4 NFR-03, NFR-04, NFR-08, NFR-09"]
@@ -37,4 +37,4 @@ Gate G05 opens when every scenario in `scenarios/05-bench-gate.feature` passes, 
 
 ## Verification evidence
 
-Pending (task not started).
+- `python3 scripts/bench_gate.py record --baseline bench/baseline.json && python3 scripts/bench_gate.py selftest && python3 scripts/bench_gate.py validate && python3 scripts/todo.py validate` | bench baseline recorded: 7 metrics, runs=5, warmup=1, reference=/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi -> /home/anonymous/Projects/bloodpi/bench/baseline.json; bench gate selftest OK: 88 checks (runs=5 median baseline, workload mismatch, threshold shortcut, planted slow, checksum mismatch, live probe calls); bench baseline OK: 7 metrics, runs=5, warmup=1, corpus bloodpi-bench-v1 rev bloodpi-bench-corpus-1; Valid TZ, TODO, task files, scenarios, contracts, card and ledger. | wall-clock medians measured on this host with loopback mock providers and isolated workdirs; baseline recorded from frozen reference pi; synthetic selftest uses local fake binaries and a 120ms planted delay; the real reference as candidate fails threshold as expected; future Blood candidate is checked with --candidate

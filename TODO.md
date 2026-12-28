@@ -23,7 +23,7 @@ Triage: epic — 40 leaf tasks in five stages, cross-system compatibility contra
   Bad paths: Fixture depends on live network; Non-deterministic golden frame (`TZ.md FR-01, FR-02, FR-03, FR-04, FR-06, FR-07, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-18, FR-19, FR-20; NFR-01, NFR-04, NFR-06, NFR-10`).
 - [x] 04 Implement the deterministic parity judge and planted-failure self-tests -- `tasks/04-parity-judge.md` -- G03 -> G04 -- `scenarios/04-parity-judge.feature`
   Bad paths: Semantic mismatch hidden by over-normalization; Planted corrupted fixture passes (`TZ.md FR-01, FR-20; NFR-01, NFR-03, NFR-04, NFR-09, NFR-10`).
-- [ ] 05 Implement the honest bench gate, baseline and planted-slow failure -- `tasks/05-bench-gate.md` -- G04 -> G05 -- `scenarios/05-bench-gate.feature`
+- [x] 05 Implement the honest bench gate, baseline and planted-slow failure -- `tasks/05-bench-gate.md` -- G04 -> G05 -- `scenarios/05-bench-gate.feature`
   Bad paths: Reference and candidate run different workloads; Planted slow candidate exits 0 (`TZ.md FR-17, FR-20; NFR-03, NFR-04, NFR-08, NFR-09`).
 - [ ] 06 Create the Blood workspace scaffold, offline build system and WAVE-EXIT P0 -- `tasks/06-workspace-build-p0-exit.md` -- G05 -> G06 -- `scenarios/06-workspace-build-p0-exit.feature`
   Bad paths: Build needs network or writes outside workspace; Gate passes on a partial corpus (`TZ.md FR-01, FR-17, FR-20; NFR-02, NFR-08, NFR-09, NFR-10, NFR-12`).

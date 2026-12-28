@@ -1,0 +1,279 @@
+{
+  "command_templates": {
+    "RSS": [
+      "{PYTHON}",
+      "{ROOT}/bench/probes.py",
+      "--metric",
+      "RSS",
+      "--bin",
+      "{BIN}",
+      "--workdir",
+      "{WORKDIR}"
+    ],
+    "TUI p95 frame": [
+      "{PYTHON}",
+      "{ROOT}/bench/probes.py",
+      "--metric",
+      "TUI p95 frame",
+      "--bin",
+      "{BIN}",
+      "--workdir",
+      "{WORKDIR}"
+    ],
+    "agent-loop overhead": [
+      "{PYTHON}",
+      "{ROOT}/bench/probes.py",
+      "--metric",
+      "agent-loop overhead",
+      "--bin",
+      "{BIN}",
+      "--workdir",
+      "{WORKDIR}"
+    ],
+    "core-only cold start": [
+      "{PYTHON}",
+      "{ROOT}/bench/probes.py",
+      "--metric",
+      "core-only cold start",
+      "--bin",
+      "{BIN}",
+      "--workdir",
+      "{WORKDIR}"
+    ],
+    "extension-host mode": [
+      "{PYTHON}",
+      "{ROOT}/bench/probes.py",
+      "--metric",
+      "extension-host mode",
+      "--bin",
+      "{BIN}",
+      "--workdir",
+      "{WORKDIR}"
+    ],
+    "session load/parse": [
+      "{PYTHON}",
+      "{ROOT}/bench/probes.py",
+      "--metric",
+      "session load/parse",
+      "--bin",
+      "{BIN}",
+      "--workdir",
+      "{WORKDIR}"
+    ],
+    "shutdown": [
+      "{PYTHON}",
+      "{ROOT}/bench/probes.py",
+      "--metric",
+      "shutdown",
+      "--bin",
+      "{BIN}",
+      "--workdir",
+      "{WORKDIR}"
+    ]
+  },
+  "commands": {
+    "RSS": [
+      "/run/current-system/sw/bin/python3",
+      "/home/anonymous/Projects/bloodpi/bench/probes.py",
+      "--metric",
+      "RSS",
+      "--bin",
+      "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+      "--workdir",
+      "<WORKDIR>"
+    ],
+    "TUI p95 frame": [
+      "/run/current-system/sw/bin/python3",
+      "/home/anonymous/Projects/bloodpi/bench/probes.py",
+      "--metric",
+      "TUI p95 frame",
+      "--bin",
+      "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+      "--workdir",
+      "<WORKDIR>"
+    ],
+    "agent-loop overhead": [
+      "/run/current-system/sw/bin/python3",
+      "/home/anonymous/Projects/bloodpi/bench/probes.py",
+      "--metric",
+      "agent-loop overhead",
+      "--bin",
+      "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+      "--workdir",
+      "<WORKDIR>"
+    ],
+    "core-only cold start": [
+      "/run/current-system/sw/bin/python3",
+      "/home/anonymous/Projects/bloodpi/bench/probes.py",
+      "--metric",
+      "core-only cold start",
+      "--bin",
+      "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+      "--workdir",
+      "<WORKDIR>"
+    ],
+    "extension-host mode": [
+      "/run/current-system/sw/bin/python3",
+      "/home/anonymous/Projects/bloodpi/bench/probes.py",
+      "--metric",
+      "extension-host mode",
+      "--bin",
+      "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+      "--workdir",
+      "<WORKDIR>"
+    ],
+    "session load/parse": [
+      "/run/current-system/sw/bin/python3",
+      "/home/anonymous/Projects/bloodpi/bench/probes.py",
+      "--metric",
+      "session load/parse",
+      "--bin",
+      "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+      "--workdir",
+      "<WORKDIR>"
+    ],
+    "shutdown": [
+      "/run/current-system/sw/bin/python3",
+      "/home/anonymous/Projects/bloodpi/bench/probes.py",
+      "--metric",
+      "shutdown",
+      "--bin",
+      "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+      "--workdir",
+      "<WORKDIR>"
+    ]
+  },
+  "corpus_id": "bloodpi-bench-v1",
+  "corpus_revision": "bloodpi-bench-corpus-1",
+  "corpus_sha256": "528261bf816fe2e82a311e599d95f716dab3402f3589c0580a6fc79bd5d5fb8d",
+  "host": {
+    "arch": "x86_64",
+    "cpu_count": 20,
+    "os": "Linux",
+    "python": "3.14.10"
+  },
+  "limits": {
+    "RSS": 0.5,
+    "TUI p95 frame": 0.5,
+    "agent-loop overhead": 0.5,
+    "core-only cold start": 0.25,
+    "extension-host mode": 1.0,
+    "session load/parse": 0.25,
+    "shutdown": 1.0
+  },
+  "metrics": {
+    "RSS": {
+      "checksum": "b2578a65213c023ba35b30a91c5905fc0d697edf83e47c667330475c526d6620",
+      "median": 116028.0,
+      "raw": [
+        116120.0,
+        115912.0,
+        116028.0,
+        116004.0,
+        118648.0
+      ],
+      "runs": 5,
+      "threshold_ratio": 0.5,
+      "unit": "KiB",
+      "warmup": 1
+    },
+    "TUI p95 frame": {
+      "checksum": "842528b310e16a52b59c26d2100f44d9d4d49645e7566af841354953d55ca298",
+      "median": 1.8802,
+      "raw": [
+        1.794,
+        1.8802,
+        4.132,
+        1.5485,
+        3.8757
+      ],
+      "runs": 5,
+      "threshold_ratio": 0.5,
+      "unit": "ms",
+      "warmup": 1
+    },
+    "agent-loop overhead": {
+      "checksum": "cc9eec1cbc5aa89f04db88fc0a10984bd88341f7e461c965a036c4ca87ae65ab",
+      "median": 315.0178,
+      "raw": [
+        315.0178,
+        315.0508,
+        314.6415,
+        314.847,
+        315.183
+      ],
+      "runs": 5,
+      "threshold_ratio": 0.5,
+      "unit": "ms",
+      "warmup": 1
+    },
+    "core-only cold start": {
+      "checksum": "b2578a65213c023ba35b30a91c5905fc0d697edf83e47c667330475c526d6620",
+      "median": 264.4803,
+      "raw": [
+        264.4803,
+        264.3763,
+        264.6283,
+        264.7048,
+        264.4507
+      ],
+      "runs": 5,
+      "threshold_ratio": 0.25,
+      "unit": "ms",
+      "warmup": 1
+    },
+    "extension-host mode": {
+      "checksum": "1fb98cfb1a87a788793d9267c5a07aad2c6936cdcdd7b918aca400001d47858c",
+      "median": 4426.5459,
+      "raw": [
+        4424.8264,
+        4427.7185,
+        4423.5721,
+        4426.5459,
+        4475.5674
+      ],
+      "runs": 5,
+      "threshold_ratio": 1.0,
+      "unit": "ms",
+      "warmup": 1
+    },
+    "session load/parse": {
+      "checksum": "43f934c9b0c1f3776f043c381893f6fcbe2fb91ccbf429db8184fea5755d48ae",
+      "median": 264.6719,
+      "raw": [
+        264.6719,
+        264.6858,
+        264.8437,
+        264.4301,
+        264.6269
+      ],
+      "runs": 5,
+      "threshold_ratio": 0.25,
+      "unit": "ms",
+      "warmup": 1
+    },
+    "shutdown": {
+      "checksum": "b49207cf3a5048ff5d93006cff05445185f1af87f2bc5fe55235e3f0c662a9b9",
+      "median": 101.838,
+      "raw": [
+        119.2752,
+        91.3167,
+        91.527,
+        101.838,
+        106.3349
+      ],
+      "runs": 5,
+      "threshold_ratio": 1.0,
+      "unit": "ms",
+      "warmup": 1
+    }
+  },
+  "probe_sha256": {
+    "bench/probes.py": "6b4727b4fa6e11faacfc1d62b1533a879c161845650f5244bbf423ffbb86d097",
+    "bench/session.jsonl": "8fb0bceec612cc0e403b8073fee5aac174d46918eb6e697dfbbe0ef1e197ce39"
+  },
+  "reference_bin": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+  "runs": 5,
+  "schema": 1,
+  "warmup": 1
+}

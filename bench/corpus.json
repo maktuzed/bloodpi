@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "corpus_id": "bloodpi-bench-v1",
+  "revision": "bloodpi-bench-corpus-1",
+  "description": "Same-host workload definitions and frozen performance thresholds from docs/contracts/perf.md.",
+  "runs": 5,
+  "warmup": 1,
+  "host_settings": {
+    "same_host_required": true,
+    "isolated_env": true,
+    "network": "loopback-mock-only"
+  },
+  "probe_files": [
+    "bench/probes.py",
+    "bench/session.jsonl"
+  ],
+  "metrics": {
+    "core-only cold start": {
+      "unit": "ms",
+      "direction": "max",
+      "threshold_ratio": 0.25,
+      "probe": ["{PYTHON}", "{ROOT}/bench/probes.py", "--metric", "{METRIC}", "--bin", "{BIN}", "--workdir", "{WORKDIR}"]
+    },
+    "RSS": {
+      "unit": "KiB",
+      "direction": "max",
+      "threshold_ratio": 0.5,
+      "probe": ["{PYTHON}", "{ROOT}/bench/probes.py", "--metric", "{METRIC}", "--bin", "{BIN}", "--workdir", "{WORKDIR}"]
+    },
+    "session load/parse": {
+      "unit": "ms",
+      "direction": "max",
+      "threshold_ratio": 0.25,
+      "probe": ["{PYTHON}", "{ROOT}/bench/probes.py", "--metric", "{METRIC}", "--bin", "{BIN}", "--workdir", "{WORKDIR}"]
+    },
+    "TUI p95 frame": {
+      "unit": "ms",
+      "direction": "max",
+      "threshold_ratio": 0.5,
+      "probe": ["{PYTHON}", "{ROOT}/bench/probes.py", "--metric", "{METRIC}", "--bin", "{BIN}", "--workdir", "{WORKDIR}"]
+    },
+    "agent-loop overhead": {
+      "unit": "ms",
+      "direction": "max",
+      "threshold_ratio": 0.5,
+      "probe": ["{PYTHON}", "{ROOT}/bench/probes.py", "--metric", "{METRIC}", "--bin", "{BIN}", "--workdir", "{WORKDIR}"]
+    },
+    "extension-host mode": {
+      "unit": "ms",
+      "direction": "max",
+      "threshold_ratio": 1.0,
+      "probe": ["{PYTHON}", "{ROOT}/bench/probes.py", "--metric", "{METRIC}", "--bin", "{BIN}", "--workdir", "{WORKDIR}"]
+    },
+    "shutdown": {
+      "unit": "ms",
+      "direction": "max",
+      "threshold_ratio": 1.0,
+      "probe": ["{PYTHON}", "{ROOT}/bench/probes.py", "--metric", "{METRIC}", "--bin", "{BIN}", "--workdir", "{WORKDIR}"]
+    }
+  }
+}
