@@ -2,7 +2,7 @@
 id: "03"
 title: "Build the golden oracle corpus for headless, session, provider, TUI and extension behavior"
 priority: P0
-status: pending
+status: done
 depends_on: ["G02"]
 gate_out: G03
 tz: ["§3 FR-01, FR-02, FR-03, FR-04, FR-06, FR-07, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-18, FR-19, FR-20; §4 NFR-01, NFR-04, NFR-06, NFR-10"]
@@ -37,4 +37,4 @@ Gate G03 opens when every scenario in `scenarios/03-golden-corpus.feature` passe
 
 ## Verification evidence
 
-Pending (task not started).
+- `scripts/record_corpus.sh verify && scripts/record_corpus.sh selftest && python3 docs/contracts/check_contracts.py && scripts/record_oracle.sh verify && python3 scripts/todo.py validate` | corpus verified (offline replay): 16 fixtures, 12 categories, revision bloodpi-corpus-1, index sha256 125fa9d67db256f35bd96a681c0c94e927eb400294ad28c4a948ebbbd5b47827; 8/8 selftest OK (live-network fixture names fixture exit 2; hand-written expected/provenance shortcuts exit 2 in both fixture groups; TUI temp-path/timestamp/cursor/UUID volatile fields exit 2; altered expected without reference run and index drift exit 2; happy verify and replay pass); contracts OK 11 files, 620 surfaces, 48 sources, lock verified; oracle verified pi 1.12.0 node v22.23.2 with 6 hashes; validate OK | Linux Nix store pi 1.12.0 oracle with loopback mock servers and file-backed capture (fixes observed Node 8KiB pipe-exit truncation race in cli/help); fixtures frozen for this manifest revision; cli contract dated revision 2026-12-28 applied for observed exit 1 usage failures; new fixtures need dated manifest revision

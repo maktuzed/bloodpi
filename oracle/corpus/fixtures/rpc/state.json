@@ -1,0 +1,84 @@
+{
+  "category": "rpc",
+  "description": "Persistent RPC mode answers correlated JSONL commands and exits cleanly on stdin EOF.",
+  "expected": {
+    "exit_code": 0,
+    "invariants": [
+      "RPC responses correlate request ids and put protocol records only on stdout"
+    ],
+    "stderr": "",
+    "stdout": "{\"id\":\"req-1\",\"type\":\"response\",\"command\":\"get_state\",\"success\":true,\"data\":{\"model\":{\"id\":\"mock-chat\",\"name\":\"Mock Chat\",\"provider\":\"mock\",\"baseUrl\":\"http://127.0.0.1:<PORT>/v1\",\"input\":[\"text\"],\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0},\"api\":\"openai-completions\",\"reasoning\":false,\"contextWindow\":128000,\"maxTokens\":1024},\"thinkingLevel\":\"off\",\"isStreaming\":false,\"isCompacting\":false,\"steeringMode\":\"one-at-a-time\",\"followUpMode\":\"one-at-a-time\",\"sessionId\":\"<UUID_1>\",\"autoCompactionEnabled\":true,\"messageCount\":0,\"pendingMessageCount\":0}}\n{\"id\":\"req-2\",\"type\":\"response\",\"command\":\"get_commands\",\"success\":true,\"data\":{\"commands\":[]}}\n"
+  },
+  "hashes": {
+    "expected_sha256": "380cdbc8c7a43a477120ae9bc153251cdf55e70d273671f3e4364483dc2b15a5",
+    "input_sha256": "af79576293910a4fe23e683dab5ffff32817c1f154727a6a08d4f59e9cfb5062",
+    "provenance_sha256": "02283ac40a111047aba02399c237597ad7c8faa3a9ccb212adfe63f91618cffc"
+  },
+  "id": "rpc/state",
+  "input": {
+    "argv": [
+      "{PI}",
+      "--provider",
+      "mock",
+      "--model",
+      "mock-chat",
+      "--api-key",
+      "test-key",
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--no-extensions",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-themes",
+      "--no-context-files"
+    ],
+    "capture_files": null,
+    "capture_wire": false,
+    "mock": {
+      "mode": "text"
+    },
+    "pty": null,
+    "stdin": "{\"id\":\"req-1\",\"type\":\"get_state\"}\n{\"id\":\"req-2\",\"type\":\"get_commands\"}\n"
+  },
+  "manifest_revision": "bloodpi-corpus-1",
+  "normalization": [
+    "authorization_header",
+    "cursor_blink",
+    "durations",
+    "loopback_port",
+    "package_root",
+    "sandbox_path",
+    "session_ids",
+    "timestamps"
+  ],
+  "oracle": {
+    "binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "command": [
+      "{PI}",
+      "--provider",
+      "mock",
+      "--model",
+      "mock-chat",
+      "--api-key",
+      "test-key",
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--no-extensions",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-themes",
+      "--no-context-files"
+    ],
+    "generator_version": "bloodpi-corpus-tool-1",
+    "identical_runs": true,
+    "node_version": "v22.23.2",
+    "package_json_sha256": "a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d",
+    "runs": 2,
+    "version": "1.12.0",
+    "version_output": "1.12.0"
+  },
+  "schema": 1,
+  "title": "RPC get_state and get_commands responses"
+}

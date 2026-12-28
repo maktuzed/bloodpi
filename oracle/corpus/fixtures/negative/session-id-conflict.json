@@ -1,0 +1,61 @@
+{
+  "category": "negative",
+  "description": "Reference selector conflict error before any session is created.",
+  "expected": {
+    "error_class": "usage",
+    "exit_code": 1,
+    "invariants": [
+      "conflicting session selectors exit nonzero with Error: --session-id cannot be combined"
+    ],
+    "stderr": "Error: --session-id cannot be combined with --continue\n",
+    "stdout": ""
+  },
+  "hashes": {
+    "expected_sha256": "eba0f99dbd58c452ff19d6e2d23f6d62ca83c9e7a0b748268228842e0de3bad4",
+    "input_sha256": "6fa34d70f849a309ad66fa759c30bb2b8a65d499558426e9b81db47474cca8aa",
+    "provenance_sha256": "f7abf0644f80e71920d27409ac8eb85d86f174839902574ecc483ce6933fe67b"
+  },
+  "id": "negative/session-id-conflict",
+  "input": {
+    "argv": [
+      "{PI}",
+      "--session-id",
+      "abc",
+      "--continue"
+    ],
+    "capture_files": null,
+    "mock": {
+      "mode": "text"
+    },
+    "pty": null
+  },
+  "manifest_revision": "bloodpi-corpus-1",
+  "normalization": [
+    "authorization_header",
+    "cursor_blink",
+    "durations",
+    "loopback_port",
+    "package_root",
+    "sandbox_path",
+    "session_ids",
+    "timestamps"
+  ],
+  "oracle": {
+    "binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "command": [
+      "{PI}",
+      "--session-id",
+      "abc",
+      "--continue"
+    ],
+    "generator_version": "bloodpi-corpus-tool-1",
+    "identical_runs": true,
+    "node_version": "v22.23.2",
+    "package_json_sha256": "a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d",
+    "runs": 2,
+    "version": "1.12.0",
+    "version_output": "1.12.0"
+  },
+  "schema": 1,
+  "title": "CLI rejects conflicting session-id and continue selectors"
+}

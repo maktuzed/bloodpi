@@ -1,0 +1,68 @@
+{
+  "category": "packages",
+  "description": "pi install --local registers a local package in .pi/settings.json without network access.",
+  "expected": {
+    "exit_code": 0,
+    "files": {
+      "cwd/.pi/settings.json": "{\n  \"packages\": [\n    \"../../pkg\"\n  ]\n}"
+    },
+    "invariants": [
+      "local package install reports installing and installed paths and writes a relative package entry"
+    ],
+    "stderr": "",
+    "stdout": "Installing <SANDBOX>/pkg...\nInstalled <SANDBOX>/pkg\n"
+  },
+  "hashes": {
+    "expected_sha256": "7e8ae6ab6af54170ac211999d9f8c4ba92806280718b29a4f6e51dce36e39545",
+    "input_sha256": "67965cf5c60c6d6044e7db50dc12112882d9f578119a27acecc0a849128949d2",
+    "provenance_sha256": "76464697849bf885f7c8e9ec924e074057df141918dcb8429cc1bd50bc9fad0d"
+  },
+  "id": "packages/local-install",
+  "input": {
+    "argv": [
+      "{PI}",
+      "install",
+      "{PKG_DIR}",
+      "--local"
+    ],
+    "capture_files": [
+      "cwd/.pi/settings.json"
+    ],
+    "capture_wire": false,
+    "files": {
+      "pkg/ext.ts": "export default function (pi) {\n  pi.registerCommand(\"corpus-hi\", { description: \"Corpus fixture command\", handler: async () => {} });\n}\n",
+      "pkg/package.json": "{\n  \"name\": \"corpus-local-pkg\",\n  \"version\": \"0.0.1\",\n  \"pi\": {\n    \"extensions\": [\n      \"ext.ts\"\n    ]\n  }\n}\n"
+    },
+    "mock": null,
+    "pty": null
+  },
+  "manifest_revision": "bloodpi-corpus-1",
+  "normalization": [
+    "authorization_header",
+    "cursor_blink",
+    "durations",
+    "loopback_port",
+    "package_root",
+    "sandbox_path",
+    "session_ids",
+    "timestamps"
+  ],
+  "oracle": {
+    "binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "command": [
+      "{PI}",
+      "install",
+      "{PKG_DIR}",
+      "--local"
+    ],
+    "generator_version": "bloodpi-corpus-tool-1",
+    "identical_runs": true,
+    "node_version": "v22.23.2",
+    "package_json_sha256": "a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d",
+    "runs": 2,
+    "version": "1.12.0",
+    "version_output": "1.12.0"
+  },
+  "schema": 1,
+  "title": "Local package install writes project package declaration"
+}

@@ -1,0 +1,58 @@
+{
+  "category": "mcp",
+  "description": "pi mcp list --json reports empty servers and errors lists.",
+  "expected": {
+    "exit_code": 0,
+    "invariants": [
+      "mcp list --json emits valid JSON with empty servers and errors arrays"
+    ],
+    "stderr": "",
+    "stdout": "{\n  \"servers\": [],\n  \"errors\": []\n}\n"
+  },
+  "hashes": {
+    "expected_sha256": "690f6b7504242d8ad0509f92f6151818b8eb47e08f3a124f614fd688e583f761",
+    "input_sha256": "8c44de92953511473a5b9f12bf2e8d9722dcdab8f6b60c15e542eecada14ccf7",
+    "provenance_sha256": "c22e58d032943ae8930b5a3971b97174b318a7c417568207b6984c38358c1b46"
+  },
+  "id": "mcp/list-empty",
+  "input": {
+    "argv": [
+      "{PI}",
+      "mcp",
+      "list",
+      "--json"
+    ],
+    "capture_files": null,
+    "mock": null,
+    "pty": null
+  },
+  "manifest_revision": "bloodpi-corpus-1",
+  "normalization": [
+    "authorization_header",
+    "cursor_blink",
+    "durations",
+    "loopback_port",
+    "package_root",
+    "sandbox_path",
+    "session_ids",
+    "timestamps"
+  ],
+  "oracle": {
+    "binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "command": [
+      "{PI}",
+      "mcp",
+      "list",
+      "--json"
+    ],
+    "generator_version": "bloodpi-corpus-tool-1",
+    "identical_runs": true,
+    "node_version": "v22.23.2",
+    "package_json_sha256": "a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d",
+    "runs": 2,
+    "version": "1.12.0",
+    "version_output": "1.12.0"
+  },
+  "schema": 1,
+  "title": "MCP list with no configured servers"
+}

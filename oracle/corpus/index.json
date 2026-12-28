@@ -1,0 +1,197 @@
+{
+  "categories": {
+    "cli": 2,
+    "codemode": 1,
+    "extensions": 1,
+    "headless": 2,
+    "mcp": 1,
+    "negative": 3,
+    "packages": 1,
+    "providers": 1,
+    "rpc": 1,
+    "session": 1,
+    "tools": 1,
+    "tui": 1
+  },
+  "corpus_id": "bloodpi-pi-1.12.0-v1",
+  "fixture_count": 16,
+  "fixtures": [
+    {
+      "category": "cli",
+      "expected_sha256": "eb02e67b6fdc889e623b781c420649054d2220d7442bd56f7f740bb128cc6ab2",
+      "id": "cli/version",
+      "input_sha256": "885876ba1daafcef863af68ebbbe83d1e4061864a7a36e95661a77869fa99097",
+      "oracle_runs": 2,
+      "path": "fixtures/cli/version.json",
+      "provenance_sha256": "f386748ffd584a4e1785920bdd47aa377988a69196123c9f4908946e0439d3a1",
+      "sha256": "f8e7afb71caaa7dd3e8eb321c18c63c3d6f6cf52a7f90426dad85fc292b51bcf"
+    },
+    {
+      "category": "cli",
+      "expected_sha256": "0166de8553ac824f4a1c5391d956932fd8086ef0db33894b54fcaf1e3131ddbb",
+      "id": "cli/help",
+      "input_sha256": "7bd009be27ae00e8b663b6a7cba87aa3e984eab940c2fad7d2eb46aee3bce9eb",
+      "oracle_runs": 2,
+      "path": "fixtures/cli/help.json",
+      "provenance_sha256": "356083fe72cd921abefdbc35c3fb7cd1dfc2e930084153a0d50ed9270f2006d1",
+      "sha256": "9714dbedf600686256d0eb0dfcf10b06186fdc27867678b6b177463a5b844d58"
+    },
+    {
+      "category": "headless",
+      "expected_sha256": "fd619fce1a4a147f8424ce624a9712d38b7f5712b53e6faed861489c7803d03b",
+      "id": "headless/text",
+      "input_sha256": "1281dfedb31605094612487ae26897b24679a788d48d53c2be58dca67ef6e136",
+      "oracle_runs": 2,
+      "path": "fixtures/headless/text.json",
+      "provenance_sha256": "53cd936830b6ee0dc818cdb8f7c97151e970294fb5847b2519d7c8a561a2cb58",
+      "sha256": "26201fb2aa4c32ba32ba3853962c65417dc33f26f32894faad1d3e70e8dc9ab8"
+    },
+    {
+      "category": "headless",
+      "expected_sha256": "5865002b991c158cb2e01388b1baf37461bda53b9d4be9f68bfc2ec1b5d300d3",
+      "id": "headless/json",
+      "input_sha256": "96b11411fc4602511e0ee7be3caa5040d57fe4f8f5c482f4cd964b9cf6725425",
+      "oracle_runs": 2,
+      "path": "fixtures/headless/json.json",
+      "provenance_sha256": "d0fd1682de803012a7611702d8093eae42892e21bea6f95cddc4697a7bb41dfc",
+      "sha256": "69bdad7293b774dbd73e5a0d80a9a1e53b1df6832b57356397b24dc837cd3cdb"
+    },
+    {
+      "category": "rpc",
+      "expected_sha256": "380cdbc8c7a43a477120ae9bc153251cdf55e70d273671f3e4364483dc2b15a5",
+      "id": "rpc/state",
+      "input_sha256": "af79576293910a4fe23e683dab5ffff32817c1f154727a6a08d4f59e9cfb5062",
+      "oracle_runs": 2,
+      "path": "fixtures/rpc/state.json",
+      "provenance_sha256": "02283ac40a111047aba02399c237597ad7c8faa3a9ccb212adfe63f91618cffc",
+      "sha256": "5f196301296e75c5d0ea006691422f390c2fe85969b60a0a05cac69334dc46ac"
+    },
+    {
+      "category": "session",
+      "expected_sha256": "bbcdec4442f719f3569c18b36cf87129a04b72e6eb2fb19bd6024f4531194e98",
+      "id": "session/basic",
+      "input_sha256": "d5fd09e9bc61a00927ee5dd2abba520f11bc17d58c55067411b63db6f8ec70eb",
+      "oracle_runs": 2,
+      "path": "fixtures/session/basic.json",
+      "provenance_sha256": "67db1dbaff1ec5ef2d0fce37b37aea4941876c98c45c25374624a3f2271b6082",
+      "sha256": "61393930fce7d163137e645cd0fde7fafede6c39d9d6bfd9ece2208bc5700ee3"
+    },
+    {
+      "category": "tools",
+      "expected_sha256": "90a257a8e170f6c8e5c2c783a470d84d6ad8759404399c8cfdef20e1f192c39d",
+      "id": "tools/flow",
+      "input_sha256": "01ead7eafcafe989e487e61203ca252681474d6fe1f49b65208234cb08d9af5d",
+      "oracle_runs": 2,
+      "path": "fixtures/tools/flow.json",
+      "provenance_sha256": "7a9c980ad6c4275f1767a969e621016c6c39381e1a948ddc071e5e4a57c9bc94",
+      "sha256": "49166ed478451219cfdcb7c5a3ba5a38ec4a78bbcc83b066e8aaecba6533394a"
+    },
+    {
+      "category": "providers",
+      "expected_sha256": "fe1ef37ca064f2e905cf8316224c8054c3ad280bd4d1c4943f7ba0854be0f722",
+      "id": "providers/openai-completions",
+      "input_sha256": "9e602358ecdfe704d55386015c3f313f4584bf73bdb32e804a9a222c24caa024",
+      "oracle_runs": 2,
+      "path": "fixtures/providers/openai-completions.json",
+      "provenance_sha256": "7084299892e045c12f8e8df5378915ff859eec3394a45ad39df08adf5e1b4d3f",
+      "sha256": "91e3a52fc673b06cdf31d447249278e49264bcfa4b3eb2c9b389b6bd71dcfab9"
+    },
+    {
+      "category": "tui",
+      "expected_sha256": "d6283c06b94aad050afdceaafe310228faa895c85a64025a6bf4fc6d3fc1c3b6",
+      "id": "tui/startup",
+      "input_sha256": "a3640fdcf534cdfbf0c858f797d2a49430827427ca14f726daead9cb497043c8",
+      "oracle_runs": 2,
+      "path": "fixtures/tui/startup.json",
+      "provenance_sha256": "a54254cb1bff3be5f2ced6dc662815f3f100e12764f7ad8d8f92dab52fb03db7",
+      "sha256": "cc7f876a7720e3fa70b718e6140706863658967acdef31a6bfe38f8c6c5bd0f4"
+    },
+    {
+      "category": "extensions",
+      "expected_sha256": "1354caef2df4165918d7f84c5a3c13fa83d1d10a34a8f22ae1ecfeaea5492b78",
+      "id": "extensions/tool",
+      "input_sha256": "89f4be4b93313fa3bac145dcd0f61bd092589898ebc7e37fd25925b9584b0f8c",
+      "oracle_runs": 2,
+      "path": "fixtures/extensions/tool.json",
+      "provenance_sha256": "935af6b73321a800c31a3e88b1532e2937d80cf3d4731e2b7c18b57acf0bfa4f",
+      "sha256": "3307044e80c853f7da0f30b421575a5558f0f6609d9b0b5d4174568b7f3d1b20"
+    },
+    {
+      "category": "packages",
+      "expected_sha256": "7e8ae6ab6af54170ac211999d9f8c4ba92806280718b29a4f6e51dce36e39545",
+      "id": "packages/local-install",
+      "input_sha256": "67965cf5c60c6d6044e7db50dc12112882d9f578119a27acecc0a849128949d2",
+      "oracle_runs": 2,
+      "path": "fixtures/packages/local-install.json",
+      "provenance_sha256": "76464697849bf885f7c8e9ec924e074057df141918dcb8429cc1bd50bc9fad0d",
+      "sha256": "481a8d7e4eb9dfdf3b483e8f66af6eabf8d55e0a6061e483994f19b580ceaaa8"
+    },
+    {
+      "category": "mcp",
+      "expected_sha256": "690f6b7504242d8ad0509f92f6151818b8eb47e08f3a124f614fd688e583f761",
+      "id": "mcp/list-empty",
+      "input_sha256": "8c44de92953511473a5b9f12bf2e8d9722dcdab8f6b60c15e542eecada14ccf7",
+      "oracle_runs": 2,
+      "path": "fixtures/mcp/list-empty.json",
+      "provenance_sha256": "c22e58d032943ae8930b5a3971b97174b318a7c417568207b6984c38358c1b46",
+      "sha256": "8bcc353160a6ee7b72457621d379c7db51ca6e62ffd9a07401f3e21130e3af57"
+    },
+    {
+      "category": "codemode",
+      "expected_sha256": "053935369701748ffcccf02a79f0afde5a8001552aac961196b402044b42e1cc",
+      "id": "codemode/basic",
+      "input_sha256": "bbceaab152f8b95fffdd50c8c17e14eaa3e29bef338713c8c2310e78d1af58ac",
+      "oracle_runs": 2,
+      "path": "fixtures/codemode/basic.json",
+      "provenance_sha256": "fb3b5784d79e93dc12b03250d78b132faa4ca9c0bb1e7ad6ade5ab26400dbf40",
+      "sha256": "183f55a445cd5c3ee9a410a6b9362fcde1016ceaf4707a9d1c17a8cde8e30a06"
+    },
+    {
+      "category": "negative",
+      "expected_sha256": "a695ec514653778031eab427a1b800698619fe828dcad48c4cac5b03136b0087",
+      "id": "negative/unknown-flag",
+      "input_sha256": "544095637b9558c6a725e04d0bb964f3bea2fc174523abbef00e0b8b1001e88b",
+      "oracle_runs": 2,
+      "path": "fixtures/negative/unknown-flag.json",
+      "provenance_sha256": "fb56ab77af5099a163252160f02f52965e75c6e6bff65ad224a84d1c3f03d791",
+      "sha256": "25865ef919493a355e39015ec08d62e696855ac5c26e0366500c17b86fbc7897"
+    },
+    {
+      "category": "negative",
+      "expected_sha256": "eba0f99dbd58c452ff19d6e2d23f6d62ca83c9e7a0b748268228842e0de3bad4",
+      "id": "negative/session-id-conflict",
+      "input_sha256": "6fa34d70f849a309ad66fa759c30bb2b8a65d499558426e9b81db47474cca8aa",
+      "oracle_runs": 2,
+      "path": "fixtures/negative/session-id-conflict.json",
+      "provenance_sha256": "f7abf0644f80e71920d27409ac8eb85d86f174839902574ecc483ce6933fe67b",
+      "sha256": "e0c001bd695e8b0ef0003f8d612a671da336a2678f8b4d7ef5d07236ba3067fd"
+    },
+    {
+      "category": "negative",
+      "expected_sha256": "feb406df0b19f1ff324de5f5e93aa18d8906f86581a00f4322cd207943c6886c",
+      "id": "negative/unknown-provider",
+      "input_sha256": "dd3e92118d656e977c35610acecaf4ea83073cf00d472b52862a95534faa78be",
+      "oracle_runs": 2,
+      "path": "fixtures/negative/unknown-provider.json",
+      "provenance_sha256": "57886c25f071c32b79b87fd4469aaab7a392896133a757cc4c90981f0cb01547",
+      "sha256": "f93341b26c24096b525aa0a58dd87fb9d650e775dd5ee5a0cec22d8724619caa"
+    }
+  ],
+  "generator_version": "bloodpi-corpus-tool-1",
+  "network_policy": "reference runs use only loopback mock servers and clean sandboxes; no external network",
+  "normalization_rules": {
+    "authorization_header": "redact the mock provider Authorization header value to <REDACTED>",
+    "cursor_blink": "replace terminal cursor show/hide escape sequences with <CURSOR> in TUI frames",
+    "durations": "replace durationMs, wall_time_seconds and codemode wall time with <DURATION_MS>/<WALL_TIME_SECONDS>/<WALL_TIME>",
+    "loopback_port": "replace the ephemeral loopback mock-server port with <PORT>",
+    "package_root": "replace the frozen pi store/package/node paths with <PI_STORE>, <PI_PACKAGE_DIR>, <PI_PACKAGE_ROOT>, <NODE_BIN>",
+    "sandbox_path": "replace the temporary corpus sandbox absolute path and its session slug with <SANDBOX>",
+    "session_ids": "replace UUIDs and 8-hex session entry ids with sequential <UUID_n>/<ENTRY_ID_n> placeholders",
+    "timestamps": "replace ISO timestamps and Unix-millisecond message timestamps with <TIMESTAMP>/<TIMESTAMP_MS>"
+  },
+  "provenance": "every fixture hash-chains id, category, input, expected, normalization and oracle run metadata",
+  "reference_binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+  "reference_version": "1.12.0",
+  "revision": "bloodpi-corpus-1",
+  "schema": 1
+}

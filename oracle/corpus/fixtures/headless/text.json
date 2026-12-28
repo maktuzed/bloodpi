@@ -1,0 +1,81 @@
+{
+  "category": "headless",
+  "description": "pi -p prints final assistant text from a recorded local OpenAI-completions mock response.",
+  "expected": {
+    "exit_code": 0,
+    "invariants": [
+      "headless print mode returns only the final assistant text and exits 0"
+    ],
+    "stderr": "",
+    "stdout": "Hello\n"
+  },
+  "hashes": {
+    "expected_sha256": "fd619fce1a4a147f8424ce624a9712d38b7f5712b53e6faed861489c7803d03b",
+    "input_sha256": "1281dfedb31605094612487ae26897b24679a788d48d53c2be58dca67ef6e136",
+    "provenance_sha256": "53cd936830b6ee0dc818cdb8f7c97151e970294fb5847b2519d7c8a561a2cb58"
+  },
+  "id": "headless/text",
+  "input": {
+    "argv": [
+      "{PI}",
+      "--provider",
+      "mock",
+      "--model",
+      "mock-chat",
+      "--api-key",
+      "test-key",
+      "--no-extensions",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-themes",
+      "--no-context-files",
+      "-p",
+      "Say hello"
+    ],
+    "capture_files": null,
+    "capture_wire": false,
+    "mock": {
+      "mode": "text"
+    },
+    "pty": null
+  },
+  "manifest_revision": "bloodpi-corpus-1",
+  "normalization": [
+    "authorization_header",
+    "cursor_blink",
+    "durations",
+    "loopback_port",
+    "package_root",
+    "sandbox_path",
+    "session_ids",
+    "timestamps"
+  ],
+  "oracle": {
+    "binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "command": [
+      "{PI}",
+      "--provider",
+      "mock",
+      "--model",
+      "mock-chat",
+      "--api-key",
+      "test-key",
+      "--no-extensions",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-themes",
+      "--no-context-files",
+      "-p",
+      "Say hello"
+    ],
+    "generator_version": "bloodpi-corpus-tool-1",
+    "identical_runs": true,
+    "node_version": "v22.23.2",
+    "package_json_sha256": "a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d",
+    "runs": 2,
+    "version": "1.12.0",
+    "version_output": "1.12.0"
+  },
+  "schema": 1,
+  "title": "Headless print mode against a loopback mock provider"
+}

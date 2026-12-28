@@ -1,0 +1,54 @@
+{
+  "category": "cli",
+  "description": "Frozen reference version string on stdout with exit 0.",
+  "expected": {
+    "exit_code": 0,
+    "invariants": [
+      "cli --version prints the frozen reference version to stdout and exits 0"
+    ],
+    "stderr": "",
+    "stdout": "1.12.0\n"
+  },
+  "hashes": {
+    "expected_sha256": "eb02e67b6fdc889e623b781c420649054d2220d7442bd56f7f740bb128cc6ab2",
+    "input_sha256": "885876ba1daafcef863af68ebbbe83d1e4061864a7a36e95661a77869fa99097",
+    "provenance_sha256": "f386748ffd584a4e1785920bdd47aa377988a69196123c9f4908946e0439d3a1"
+  },
+  "id": "cli/version",
+  "input": {
+    "argv": [
+      "{PI}",
+      "--version"
+    ],
+    "capture_files": null,
+    "mock": null,
+    "pty": null
+  },
+  "manifest_revision": "bloodpi-corpus-1",
+  "normalization": [
+    "authorization_header",
+    "cursor_blink",
+    "durations",
+    "loopback_port",
+    "package_root",
+    "sandbox_path",
+    "session_ids",
+    "timestamps"
+  ],
+  "oracle": {
+    "binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "command": [
+      "{PI}",
+      "--version"
+    ],
+    "generator_version": "bloodpi-corpus-tool-1",
+    "identical_runs": true,
+    "node_version": "v22.23.2",
+    "package_json_sha256": "a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d",
+    "runs": 2,
+    "version": "1.12.0",
+    "version_output": "1.12.0"
+  },
+  "schema": 1,
+  "title": "CLI --version output"
+}

@@ -1,0 +1,83 @@
+{
+  "category": "negative",
+  "description": "Reference provider selection error without any network call.",
+  "expected": {
+    "error_class": "provider_config",
+    "exit_code": 1,
+    "invariants": [
+      "unknown provider exits nonzero with Error: Unknown provider and no session file"
+    ],
+    "stderr": "Error: Unknown provider \"nonexistent\". Use --list-models to see available providers/models.\nError: --api-key requires a model to be specified via --model, --provider/--model, or --models\n",
+    "stdout": ""
+  },
+  "hashes": {
+    "expected_sha256": "feb406df0b19f1ff324de5f5e93aa18d8906f86581a00f4322cd207943c6886c",
+    "input_sha256": "dd3e92118d656e977c35610acecaf4ea83073cf00d472b52862a95534faa78be",
+    "provenance_sha256": "57886c25f071c32b79b87fd4469aaab7a392896133a757cc4c90981f0cb01547"
+  },
+  "id": "negative/unknown-provider",
+  "input": {
+    "argv": [
+      "{PI}",
+      "--provider",
+      "nonexistent",
+      "--model",
+      "nonexistent",
+      "--api-key",
+      "test-key",
+      "--no-session",
+      "--no-extensions",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-themes",
+      "--no-context-files",
+      "-p",
+      "hi"
+    ],
+    "capture_files": null,
+    "mock": {
+      "mode": "text"
+    },
+    "pty": null
+  },
+  "manifest_revision": "bloodpi-corpus-1",
+  "normalization": [
+    "authorization_header",
+    "cursor_blink",
+    "durations",
+    "loopback_port",
+    "package_root",
+    "sandbox_path",
+    "session_ids",
+    "timestamps"
+  ],
+  "oracle": {
+    "binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "command": [
+      "{PI}",
+      "--provider",
+      "nonexistent",
+      "--model",
+      "nonexistent",
+      "--api-key",
+      "test-key",
+      "--no-session",
+      "--no-extensions",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-themes",
+      "--no-context-files",
+      "-p",
+      "hi"
+    ],
+    "generator_version": "bloodpi-corpus-tool-1",
+    "identical_runs": true,
+    "node_version": "v22.23.2",
+    "package_json_sha256": "a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d",
+    "runs": 2,
+    "version": "1.12.0",
+    "version_output": "1.12.0"
+  },
+  "schema": 1,
+  "title": "CLI rejects an unknown provider"
+}

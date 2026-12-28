@@ -1,0 +1,57 @@
+{
+  "category": "negative",
+  "description": "Reference usage error for an unknown option before any session is created.",
+  "expected": {
+    "error_class": "usage",
+    "exit_code": 1,
+    "invariants": [
+      "unknown option exits nonzero with Error: Unknown option naming the flag and creates no session"
+    ],
+    "stderr": "Error: Unknown option: --definitely-not-a-flag\n",
+    "stdout": ""
+  },
+  "hashes": {
+    "expected_sha256": "a695ec514653778031eab427a1b800698619fe828dcad48c4cac5b03136b0087",
+    "input_sha256": "544095637b9558c6a725e04d0bb964f3bea2fc174523abbef00e0b8b1001e88b",
+    "provenance_sha256": "fb56ab77af5099a163252160f02f52965e75c6e6bff65ad224a84d1c3f03d791"
+  },
+  "id": "negative/unknown-flag",
+  "input": {
+    "argv": [
+      "{PI}",
+      "--definitely-not-a-flag"
+    ],
+    "capture_files": null,
+    "mock": {
+      "mode": "text"
+    },
+    "pty": null
+  },
+  "manifest_revision": "bloodpi-corpus-1",
+  "normalization": [
+    "authorization_header",
+    "cursor_blink",
+    "durations",
+    "loopback_port",
+    "package_root",
+    "sandbox_path",
+    "session_ids",
+    "timestamps"
+  ],
+  "oracle": {
+    "binary_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "command": [
+      "{PI}",
+      "--definitely-not-a-flag"
+    ],
+    "generator_version": "bloodpi-corpus-tool-1",
+    "identical_runs": true,
+    "node_version": "v22.23.2",
+    "package_json_sha256": "a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d",
+    "runs": 2,
+    "version": "1.12.0",
+    "version_output": "1.12.0"
+  },
+  "schema": 1,
+  "title": "CLI rejects an unknown flag"
+}

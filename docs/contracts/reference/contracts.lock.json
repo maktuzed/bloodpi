@@ -2,7 +2,7 @@
   "schema": 1,
   "revision": "bloodpi-contracts-v1",
   "contracts": {
-    "cli.md": "1e74f7fc29116dcb2a45edbc9b8c771f95227aff994ff91177d028987e99e366",
+    "cli.md": "09ac94b47cb5ab919fd50674a5d8881cf3aaec0fd1a6383f65a0cdab50914668",
     "extensions-bridge.md": "483bbd3380407d232bc4888245faacf4f235395fa7347fbbfa22f0e75447b59f",
     "oracle.md": "867d8e2adcb5ae67780a137b37eb8a543d6b96d031ee74f0d49f08dab2380e0b",
     "perf.md": "d67c8205d3ff3893eee5f54289a1c9e1e4f044aeef0e93ef366b3e514a9f39b1",
