@@ -2,7 +2,7 @@
 id: "04"
 title: "Implement the deterministic parity judge and planted-failure self-tests"
 priority: P0
-status: pending
+status: done
 depends_on: ["G03"]
 gate_out: G04
 tz: ["§3 FR-01, FR-20; §4 NFR-01, NFR-03, NFR-04, NFR-09, NFR-10"]
@@ -37,4 +37,4 @@ Gate G04 opens when every scenario in `scenarios/04-parity-judge.feature` passes
 
 ## Verification evidence
 
-Pending (task not started).
+- `python3 scripts/parity_judge.py selftest && python3 -m unittest discover -s tests/parity && python3 scripts/parity_judge.py --candidate /nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi && python3 scripts/todo.py validate` | parity judge selftest OK: 37 checks (valid fixtures accepted via candidate-output and live fake candidate; planted wrong exit code, truncated TUI frame, reordered events, changed session bytes, changed wire path and undocumented normalization rule exit 2 with mismatch category and invariant; tracker report schema verified; missing candidate/output and unknown fixture exit 2); unittest 1/1 OK; live reference candidate parity judge PASS 16/16 fixtures across 12 categories; validate OK | Linux Nix store pi 1.12.0 oracle; candidate-output is an offline normalized output map; live runner uses loopback mock servers and isolated sandboxes; future Blood candidate uses --candidate; tracker handoff via --report JSON
