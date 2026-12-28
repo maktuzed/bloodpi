@@ -2,7 +2,7 @@
 id: "01"
 title: "Freeze reference oracle pi 1.12.0 and testbed"
 priority: P0
-status: pending
+status: done
 depends_on: []
 gate_out: G01
 tz: ["§3 FR-01, FR-20; §4 NFR-10, NFR-12"]
@@ -37,4 +37,8 @@ Gate G01 opens when every scenario in `scenarios/01-freeze-oracle-testbed.featur
 
 ## Verification evidence
 
-Pending (task not started).
+
+
+- `scripts/record_oracle.sh verify && scripts/record_oracle.sh probe && scripts/record_oracle.sh selftest` | pi 1.12.0 node v22.23.2 Linux/x86_64 verified with 6 SHA-256 hashes; probe pi-cli-basic-v1 11280 bytes 2 identical isolated runs; 9/9 self-tests OK (missing path, wrong version, hash shortcut, manifest version lie, non-identical runs, golden mismatch, env/cwd isolation, deterministic freeze, real probe); mutant PATH fallback test failed before fix | local Nix store oracle on Linux/x86_64; probe is bootstrap CLI fixture, full corpus in task 03
+- `scripts/record_oracle.sh verify && scripts/record_oracle.sh probe && scripts/record_oracle.sh selftest` | pi 1.12.0 node v22.23.2 Linux/x86_64 verified with 6 SHA-256 hashes; probe pi-cli-basic-v1 11280 bytes 2 identical isolated runs; 9/9 self-tests OK (missing path, wrong version, hash shortcut, manifest version lie, non-identical runs, golden mismatch, env/cwd isolation, deterministic freeze, real probe); mutant PATH fallback test failed before fix | local Nix store oracle on Linux/x86_64; probe is bootstrap CLI fixture, full corpus in task 03
+
