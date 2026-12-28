@@ -2,7 +2,7 @@
 id: "02"
 title: "Freeze CLI, RPC, session, tools, provider, extension, TUI and performance contracts"
 priority: P0
-status: pending
+status: done
 depends_on: ["G01"]
 gate_out: G02
 tz: ["§3 FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, FR-17, FR-18, FR-19, FR-20; §4 NFR-12, NFR-06, NFR-10"]
@@ -37,4 +37,6 @@ Gate G02 opens when every scenario in `scenarios/02-freeze-contracts.feature` pa
 
 ## Verification evidence
 
-Pending (task not started).
+
+
+- `python3 docs/contracts/check_contracts.py && python3 docs/contracts/review_contracts.py && python3 docs/contracts/tests/test_contracts.py` | 11 contracts, 620 observed reference surfaces, 48 hashed sources, lock verified; review OK; 9/9 tests OK (missing flag/section exit 2, shortcut edits in both contract groups exit 2, unsupported claim and unknown source exit 2, source hash drift exit 2) | Linux Nix store pi 1.12.0 oracle; contracts frozen for this oracle revision; future oracle findings require dated revision

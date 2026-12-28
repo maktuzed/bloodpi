@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "revision": "bloodpi-contracts-v1",
+  "contracts": {
+    "cli.md": "1e74f7fc29116dcb2a45edbc9b8c771f95227aff994ff91177d028987e99e366",
+    "extensions-bridge.md": "483bbd3380407d232bc4888245faacf4f235395fa7347fbbfa22f0e75447b59f",
+    "oracle.md": "867d8e2adcb5ae67780a137b37eb8a543d6b96d031ee74f0d49f08dab2380e0b",
+    "perf.md": "d67c8205d3ff3893eee5f54289a1c9e1e4f044aeef0e93ef366b3e514a9f39b1",
+    "providers.md": "7fb55aa8f75d42e14c04dfa6094662a45e767293a129da42995d4aabcf7d4344",
+    "rdd-artifacts.md": "665babe89c9222c750bfab29577e7625f2c252ea7f938ce901244a03c411f8f0",
+    "rpc.md": "5f292f2280c02526a842d30a0d2fb0ad995444a14231d66e895cb3d40125fcfb",
+    "security.md": "c8682ba987d431e0c9e256e5941385411a6791e8937b53ebb42111e5726faacf",
+    "session-format.md": "f39d471b96647cd25b23965178c6dc7ad54c62e80a149fa222a8adee58591542",
+    "tools.md": "87ae992d8189873d6718b13dfdb4810faad14945672831cd62d13d7e500f8ec2",
+    "tui.md": "29ba4a163a51f27e6363d72bde137904aa701e952c37d3827c87bae1cb544b86"
+  },
+  "surface_sha256": "d9acdb342bf775aef365e01a875788e6541471a82feb4327426624b3454e486a",
+  "sources_sha256": "cdf0dff6f5741ec8e653985033d2c4e0cb7f7a58bc94d195ddcaddb8ffe1070d"
+}

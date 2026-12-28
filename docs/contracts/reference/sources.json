@@ -1,0 +1,394 @@
+{
+  "schema": 1,
+  "reference_version": "1.12.0",
+  "capture_command": "CLI help captured from frozen oracle; reference docs/code hashed from pi 1.12.0 install",
+  "sources": [
+    {
+      "id": "CLI_HELP",
+      "title": "Captured reference pi 1.12.0 --help stdout",
+      "kind": "captured-command-output",
+      "path": "/home/anonymous/Projects/bloodpi/docs/contracts/reference/cli-help.txt",
+      "bytes": 11191,
+      "sha256": "a65d16908686f828362c079524559d84f99e3240a6846461aac1eaa16dc7e88a"
+    },
+    {
+      "id": "TZ",
+      "title": "bloodpi TZ requirements",
+      "kind": "requirements",
+      "path": "/home/anonymous/Projects/bloodpi/TZ.md",
+      "bytes": 16622,
+      "sha256": "f3a9e0407086f2435cf0f1258589dec04e58b768b69497ed8fe42a5ace50aa5c",
+      "verify_hash": false
+    },
+    {
+      "id": "ORACLE_MANIFEST",
+      "title": "Frozen oracle manifest",
+      "kind": "oracle-artifact",
+      "path": "/home/anonymous/Projects/bloodpi/oracle/manifest.json",
+      "bytes": 1765,
+      "sha256": "2dc57247ac58f29ee5d58483a8af9d47f98662ab0458363f85d228a766db396c",
+      "verify_hash": false
+    },
+    {
+      "id": "ORACLE_PROBE",
+      "title": "Frozen oracle basic probe",
+      "kind": "oracle-artifact",
+      "path": "/home/anonymous/Projects/bloodpi/oracle/probes/basic.json",
+      "bytes": 11971,
+      "sha256": "8cb7c49c802033cdbdad3fe87e253ed66e9061a451005d271a73922a9b25db10",
+      "verify_hash": false
+    },
+    {
+      "id": "REF_CLI",
+      "title": "Command Line reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/cli.md",
+      "bytes": 19643,
+      "sha256": "e5fdf380a7de0e2ff8e46c2b5704c02d1357f69665df3bfb871594244cf41f14"
+    },
+    {
+      "id": "REF_CLI_INTEGRATION",
+      "title": "CLI integration reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/cli-integration.md",
+      "bytes": 6285,
+      "sha256": "edf8e723a70b4c3c40275db0391219e55d30597936212a9cfdef33963dd37f93"
+    },
+    {
+      "id": "REF_RPC",
+      "title": "RPC mode reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/rpc.md",
+      "bytes": 9459,
+      "sha256": "54e29df00e080c962df4fbb516dc441a9ce6805287bea61d45f3c99f92078446"
+    },
+    {
+      "id": "REF_RPC_COMMANDS",
+      "title": "RPC commands reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/rpc-commands.md",
+      "bytes": 21688,
+      "sha256": "a9b930a96292138e3f06dc9d1346294814eb481b83d77ac705e5047ff7abc2b9"
+    },
+    {
+      "id": "REF_RPC_UI",
+      "title": "RPC extension UI reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/rpc-extension-ui.md",
+      "bytes": 6174,
+      "sha256": "3c6f2c6edfc8b1ace6642343727aef97a7e9234c85509850921b52d6ff09a48e"
+    },
+    {
+      "id": "REF_JSON_EVENTS",
+      "title": "JSON event stream reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/json.md",
+      "bytes": 11106,
+      "sha256": "f103191816fdcf3627dfc98b89acad8a28eee737697130ddaeb2581131213543"
+    },
+    {
+      "id": "REF_SESSION_FORMAT",
+      "title": "Session file format reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/session-format.md",
+      "bytes": 15859,
+      "sha256": "c2e26cb0da0d72eab1f875ba19ac29d6c958314bc42302c0921d7c8afe4f8a0a"
+    },
+    {
+      "id": "REF_SESSIONS",
+      "title": "Sessions reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/sessions.md",
+      "bytes": 6023,
+      "sha256": "9c2f3e11ec9ef40c404686f407aea4d7c60eb22848c3fa3ef26d6f79b2ee62cd"
+    },
+    {
+      "id": "REF_MESSAGE_TYPES",
+      "title": "Message types reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/message-types.md",
+      "bytes": 7655,
+      "sha256": "4dc1befb84d59716cfa561a52c3208cd7b9805409258ae296ecf507c3128e7c6"
+    },
+    {
+      "id": "REF_COMPACTION",
+      "title": "Compaction reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/compaction.md",
+      "bytes": 24093,
+      "sha256": "b5b23d10bb86d8ab32b67f80a7e57febd953222c6da6fd422ae91d232ef28faf"
+    },
+    {
+      "id": "REF_PROVIDERS",
+      "title": "Providers reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/providers.md",
+      "bytes": 10336,
+      "sha256": "30da58ca5f770bbbfce8b9444f6fa7c456d39f5a89d43a0da37cc8dc4ae12970"
+    },
+    {
+      "id": "REF_MODELS",
+      "title": "Models reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/models.md",
+      "bytes": 18137,
+      "sha256": "84b8829bd58194001298fe349b4339ae7564c391c2a7a55ef788e85e3988daa1"
+    },
+    {
+      "id": "REF_MODELS_CONFIG",
+      "title": "Model/provider configuration reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/models-configuration.md",
+      "bytes": 33135,
+      "sha256": "200bf848967829ed8a2e46ece5ba8b50b7f87968ecdf0eaf94ba0dea7fa67b35"
+    },
+    {
+      "id": "REF_CUSTOM_PROVIDER",
+      "title": "Custom provider reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/custom-provider.md",
+      "bytes": 13945,
+      "sha256": "d946cd85c5ae6bfeee981ef4f9342201a60bf6e2954f093cde286397ddae7abe"
+    },
+    {
+      "id": "REF_VIRTUAL_MODELS",
+      "title": "Virtual models reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/virtual-models.md",
+      "bytes": 8177,
+      "sha256": "5ab04dee3b3712b317522bb0784e28a3fef2e6b7fe1aeb1c1ca27778685a38f7"
+    },
+    {
+      "id": "REF_SUBSCRIPTIONS",
+      "title": "Subscriptions reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/subscriptions.md",
+      "bytes": 7309,
+      "sha256": "0fc1f50de9ba13a382ae4a71c0c475f13beeaf420f576f5c2d4bbc715cfc5e40"
+    },
+    {
+      "id": "REF_EXTENSIONS",
+      "title": "Extensions API reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/extensions.md",
+      "bytes": 163858,
+      "sha256": "611331e6c7f5adb5844d9962d9ba25d5e0aad7dac3208954b661a085c189cda9"
+    },
+    {
+      "id": "REF_PACKAGES",
+      "title": "Packages reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/packages.md",
+      "bytes": 8171,
+      "sha256": "f03ce96224985c1b0daac643cb6edc97a58701c492243c8eda16a7d1633e9dac"
+    },
+    {
+      "id": "REF_SKILLS",
+      "title": "Skills reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/skills.md",
+      "bytes": 4820,
+      "sha256": "33ec6c9d030d08e738d94a5273bf0f2f0bee3f6d7cfb776b356a14c0dd04d89f"
+    },
+    {
+      "id": "REF_PROMPT_TEMPLATES",
+      "title": "Prompt templates reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/prompt-templates.md",
+      "bytes": 2848,
+      "sha256": "3ca3033678cd7f762d8bf4fff40e52e6c7fce3e5c6f24716105fa7fcbca60267"
+    },
+    {
+      "id": "REF_THEMES",
+      "title": "Themes reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/themes.md",
+      "bytes": 8069,
+      "sha256": "6f11eb43ca6dad4c71bcfa2fc72ac13c013e3cb9383688b88923e0139b2d097c"
+    },
+    {
+      "id": "REF_SETTINGS",
+      "title": "Settings reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/settings.md",
+      "bytes": 14788,
+      "sha256": "4f207f2af61f6d905cf8e29d5e8b5225a54ff9fd40e9e839f2bef6491cd7d971"
+    },
+    {
+      "id": "REF_CONFIGURATION",
+      "title": "Configuration reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/configuration.md",
+      "bytes": 3239,
+      "sha256": "fc48d1ce7d885c5253222415fb7a4b46d75f80e6431eb924174657ff775099eb"
+    },
+    {
+      "id": "REF_ENV",
+      "title": "Environment variables reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/environment-variables.md",
+      "bytes": 6314,
+      "sha256": "f31a9c291a16894350eafb8e9fc963d3361d18adf91ae15593031f060ed94de0"
+    },
+    {
+      "id": "REF_MCP",
+      "title": "MCP reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/mcp.md",
+      "bytes": 23657,
+      "sha256": "5c5c8b16c86712d7da73734e01b2c3de545ccda50424d4b860134c3f97eca748"
+    },
+    {
+      "id": "REF_CODEMODE",
+      "title": "Codemode reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/codemode.md",
+      "bytes": 17450,
+      "sha256": "ffd8b93467de58c3910fa7f72876ccce2216e3d909efb8e4c3d34fb4b022d1a1"
+    },
+    {
+      "id": "REF_TUI",
+      "title": "TUI extension/component reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/tui.md",
+      "bytes": 12894,
+      "sha256": "5fecd255d262bb2bb0746f0256c36aa6bdf686f8832bc2e7df180b78bb3f8181"
+    },
+    {
+      "id": "REF_KEYBINDINGS",
+      "title": "Keybindings reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/keybindings.md",
+      "bytes": 10997,
+      "sha256": "36cdf6bd70b027cd3333fe8254c6ebfb35d81684c7ddfc7d5435ebc16aeb45d2"
+    },
+    {
+      "id": "REF_SLASH",
+      "title": "Slash commands reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/slash-commands.md",
+      "bytes": 2762,
+      "sha256": "8d44fc21253e7f0cdd468d0484e6a6ed50cc90f3e2b639d9e804a00f1ea93080"
+    },
+    {
+      "id": "REF_TERMINAL",
+      "title": "Terminal setup reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/terminal-setup.md",
+      "bytes": 13885,
+      "sha256": "0fd10e0260b49e0c04b508d4b0eb4e9e0b8982311a0e5129927402d510614e3a"
+    },
+    {
+      "id": "REF_SECURITY",
+      "title": "Security reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/security.md",
+      "bytes": 6542,
+      "sha256": "3b1e40a8d28b17c9eb7e496a7ba88fbe04665e3e6ae02873a58b943e325ad504"
+    },
+    {
+      "id": "REF_USAGE",
+      "title": "Usage reference",
+      "kind": "reference-doc",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs/usage.md",
+      "bytes": 5530,
+      "sha256": "ed7f17c8743637985be5c12ef20d399a5978fa7837f7d4d6e0ad5aaecf320448"
+    },
+    {
+      "id": "REF_TOOL_BASH",
+      "title": "Built-in bash tool source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/bash.js",
+      "bytes": 18917,
+      "sha256": "07c0e2c592f3509dfe5a401395e5bf081a4a7ceb6ff8b6e2fbffe0be6b19117d"
+    },
+    {
+      "id": "REF_TOOL_READ",
+      "title": "Built-in read tool source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/read.js",
+      "bytes": 16707,
+      "sha256": "37ae69474d3a4d030a4e8ceb8aa585f6b1f558f3b069b65522d1afd80e61a777"
+    },
+    {
+      "id": "REF_TOOL_EDIT",
+      "title": "Built-in edit tool source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/edit.js",
+      "bytes": 7942,
+      "sha256": "1c5e4f22c4db848ea213eaf9cd387873a7a22da40875a97b8f89867f3b6ceeed"
+    },
+    {
+      "id": "REF_TOOL_WRITE",
+      "title": "Built-in write tool source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/write.js",
+      "bytes": 2990,
+      "sha256": "0e9daec15a5001cafe651db391aed63a463c346d29b60e6dc91ef09477fd22f5"
+    },
+    {
+      "id": "REF_TOOL_GREP",
+      "title": "Built-in grep tool source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/grep.js",
+      "bytes": 17440,
+      "sha256": "0b6c32476d121e7c04a61e329578bcca1aaded7ac7ce2334fc697aaa31216925"
+    },
+    {
+      "id": "REF_TOOL_FIND",
+      "title": "Built-in find tool source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/find.js",
+      "bytes": 19175,
+      "sha256": "bf8105047a9b47c6b8fb991507031069ba49f379b8fa85fb7ba4b75dd81b3f8e"
+    },
+    {
+      "id": "REF_TOOL_LS",
+      "title": "Built-in ls tool source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/ls.js",
+      "bytes": 7290,
+      "sha256": "fb1bbe31a6fdf87ddd4dfef434eb703bf523ba6a7e36f5fad1756d38938e0e5c"
+    },
+    {
+      "id": "REF_TOOL_INDEX",
+      "title": "Built-in tool registry source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js",
+      "bytes": 5401,
+      "sha256": "16a517a54e2aa1386fada22cbef63205ca11463394f95fd20d74bee6fb2898a3"
+    },
+    {
+      "id": "REF_TOOL_TRUNCATE",
+      "title": "Tool truncation source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/truncate.js",
+      "bytes": 8701,
+      "sha256": "544b9c46a87e0bc2751919ce6ef37a47038cdbee5655b3723e7c24fe7a4db5ae"
+    },
+    {
+      "id": "REF_TOOL_PATH",
+      "title": "Tool path resolution source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js",
+      "bytes": 8519,
+      "sha256": "75d55797a544df10f27e18a7ec9abcc54df0f6a317b6810b2c22e224cb2c3088"
+    },
+    {
+      "id": "REF_TOOL_OUTPUT",
+      "title": "Tool output accumulator source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/output-accumulator.js",
+      "bytes": 8861,
+      "sha256": "c0a41d07ce6aa75d2459b853cb77b450852763ad478f471dc3178bba71e45215"
+    },
+    {
+      "id": "REF_IMAGE_PROCESS",
+      "title": "Image processing source",
+      "kind": "reference-code",
+      "path": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/utils/image-process.js",
+      "bytes": 2772,
+      "sha256": "275b252679b76476d7f83042a9771c77d46321b9d7a3e20e1f8365b2eff2254e"
+    }
+  ]
+}

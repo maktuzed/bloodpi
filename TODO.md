@@ -17,7 +17,7 @@ Triage: epic — 40 leaf tasks in five stages, cross-system compatibility contra
 
 - [x] 01 Freeze reference oracle pi 1.12.0 and testbed -- `tasks/01-freeze-oracle-testbed.md` -- no deps -> G01 -- `scenarios/01-freeze-oracle-testbed.feature`
   Bad paths: Missing reference binary; Oracle invocation leaks environment (`TZ.md FR-01, FR-20; NFR-10, NFR-12`).
-- [ ] 02 Freeze CLI, RPC, session, tools, provider, extension, TUI and performance contracts -- `tasks/02-freeze-contracts.md` -- G01 -> G02 -- `scenarios/02-freeze-contracts.feature`
+- [x] 02 Freeze CLI, RPC, session, tools, provider, extension, TUI and performance contracts -- `tasks/02-freeze-contracts.md` -- G01 -> G02 -- `scenarios/02-freeze-contracts.feature`
   Bad paths: Missing reference command in contract; Unobserved behavior invented in contract (`TZ.md FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, FR-17, FR-18, FR-19, FR-20; NFR-12, NFR-06, NFR-10`).
 - [ ] 03 Build the golden oracle corpus for headless, session, provider, TUI and extension behavior -- `tasks/03-golden-corpus.md` -- G02 -> G03 -- `scenarios/03-golden-corpus.feature`
   Bad paths: Fixture depends on live network; Non-deterministic golden frame (`TZ.md FR-01, FR-02, FR-03, FR-04, FR-06, FR-07, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-18, FR-19, FR-20; NFR-01, NFR-04, NFR-06, NFR-10`).
