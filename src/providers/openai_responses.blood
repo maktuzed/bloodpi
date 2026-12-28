@@ -591,6 +591,7 @@ priv fn rs_create_slot(mut state: ResponsesState, output_index: u64, item: blood
         state.message.content.push(bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
             thinking: "",
             thinking_signature: Option<str>.None,
+            redacted: false,
         }))
         state.slots.push(ResponsesSlot {
             output_index: output_index,
@@ -642,6 +643,7 @@ priv fn rs_create_slot(mut state: ResponsesState, output_index: u64, item: blood
             arguments: arguments,
             arguments_error: Option<str>.None,
             item_namespace: bloodpi.providers.openai.get_str(item, "namespace"),
+            thought_signature: Option<str>.None,
         }))
         state.unfinished.push(content_index)
         state.slots.push(ResponsesSlot {
@@ -672,6 +674,7 @@ priv fn rs_set_tool_arguments(mut state: ResponsesState, content_index: u64, arg
                 arguments: arguments.clone(),
                 arguments_error: arguments_error.clone(),
                 item_namespace: block.item_namespace,
+                thought_signature: block.thought_signature,
             }
             state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.ToolCall(updated)
         },
@@ -745,6 +748,7 @@ priv fn rs_process_output_item_done(mut state: ResponsesState, output_index: u64
         state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
             thinking: next_thinking.clone(),
             thinking_signature: Option<str>.Some(signature),
+            redacted: false,
         })
         let event = rs_event(.ThinkingEnd)
         event.content_index = Option<u64>.Some(content_index)
@@ -819,6 +823,7 @@ priv fn rs_process_output_item_done(mut state: ResponsesState, output_index: u64
                 arguments: parsed.arguments,
                 arguments_error: parsed.error,
                 item_namespace: mut_namespace,
+                thought_signature: block.thought_signature,
             },
             _ => bloodpi.providers.openai.ToolCallBlock {
                 id: "",
@@ -826,6 +831,7 @@ priv fn rs_process_output_item_done(mut state: ResponsesState, output_index: u64
                 arguments: parsed.arguments,
                 arguments_error: parsed.error,
                 item_namespace: mut_namespace,
+                thought_signature: Option<str>.None,
             },
         }
         state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.ToolCall(updated.clone())
@@ -864,6 +870,7 @@ priv fn rs_parse_usage(raw: bloodpi.core.json.Value, model: bloodpi.providers.op
         total_tokens: total,
         reasoning: Option<u64>.Some(reasoning),
         cost: base.cost,
+        cache_write_1h: Option<u64>.None,
     }
     bloodpi.providers.openai.calculate_cost(model, usage)
 }
@@ -986,6 +993,7 @@ priv fn rs_process_frame(mut state: ResponsesState, model: bloodpi.providers.ope
                         state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
                             thinking: "${block.thinking}${delta}",
                             thinking_signature: block.thinking_signature,
+                            redacted: block.redacted,
                         })
                     },
                     _ => (),
@@ -1009,6 +1017,7 @@ priv fn rs_process_frame(mut state: ResponsesState, model: bloodpi.providers.ope
                         state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
                             thinking: "${block.thinking}\n\n",
                             thinking_signature: block.thinking_signature,
+                            redacted: block.redacted,
                         })
                     },
                     _ => (),

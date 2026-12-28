@@ -1,0 +1,745 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+    "headers": {
+      "content-type": "application/json",
+      "x-fixture-trace": "trace-gem-001",
+      "x-goog-api-key": "fixture-key"
+    },
+    "body": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "Search docs and open the README."
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "Be methodical."
+          }
+        ],
+        "role": "user"
+      },
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "search_docs",
+              "description": "Search project documentation.",
+              "parametersJsonSchema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "read_file",
+              "description": "Read a file from disk.",
+              "parametersJsonSchema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
+      ],
+      "toolConfig": {
+        "functionCallingConfig": {
+          "mode": "AUTO"
+        }
+      },
+      "generationConfig": {
+        "maxOutputTokens": 256
+      }
+    }
+  },
+  "events": [
+    {
+      "type": "start",
+      "partial": {
+        "role": "assistant",
+        "content": [],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending"
+      }
+    },
+    {
+      "type": "thinking_start",
+      "contentIndex": 0,
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 7,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 27,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "thinking_delta",
+      "contentIndex": 0,
+      "delta": "I should search first.",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 7,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 27,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "thinking_end",
+      "contentIndex": 0,
+      "content": "I should search first.",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 10,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 30,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "text_start",
+      "contentIndex": 1,
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 10,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 30,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "text_delta",
+      "contentIndex": 1,
+      "delta": "Checking docs.",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 10,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 30,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "text_end",
+      "contentIndex": 1,
+      "content": "Checking docs.",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g1",
+            "name": "search_docs",
+            "arguments": {
+              "query": "provider docs"
+            },
+            "thoughtSignature": "dG9vbC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 12,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 32,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "toolcall_start",
+      "contentIndex": 2,
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g1",
+            "name": "search_docs",
+            "arguments": {
+              "query": "provider docs"
+            },
+            "thoughtSignature": "dG9vbC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 12,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 32,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "toolcall_delta",
+      "contentIndex": 2,
+      "delta": "{\"query\":\"provider docs\"}",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g1",
+            "name": "search_docs",
+            "arguments": {
+              "query": "provider docs"
+            },
+            "thoughtSignature": "dG9vbC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 12,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 32,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "toolcall_end",
+      "contentIndex": 2,
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_g1",
+        "name": "search_docs",
+        "arguments": {
+          "query": "provider docs"
+        },
+        "thoughtSignature": "dG9vbC1zaWctMQ=="
+      },
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g1",
+            "name": "search_docs",
+            "arguments": {
+              "query": "provider docs"
+            },
+            "thoughtSignature": "dG9vbC1zaWctMQ=="
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 12,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 32,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "pending",
+        "responseId": "resp_gem_tools"
+      }
+    },
+    {
+      "type": "toolcall_start",
+      "contentIndex": 3,
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g1",
+            "name": "search_docs",
+            "arguments": {
+              "query": "provider docs"
+            },
+            "thoughtSignature": "dG9vbC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g2",
+            "name": "read_file",
+            "arguments": {
+              "path": "README.md"
+            }
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 15,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 35,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "responseId": "resp_gem_tools",
+        "rawStopReason": "STOP"
+      }
+    },
+    {
+      "type": "toolcall_delta",
+      "contentIndex": 3,
+      "delta": "{\"path\":\"README.md\"}",
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g1",
+            "name": "search_docs",
+            "arguments": {
+              "query": "provider docs"
+            },
+            "thoughtSignature": "dG9vbC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g2",
+            "name": "read_file",
+            "arguments": {
+              "path": "README.md"
+            }
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 15,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 35,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "responseId": "resp_gem_tools",
+        "rawStopReason": "STOP"
+      }
+    },
+    {
+      "type": "toolcall_end",
+      "contentIndex": 3,
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_g2",
+        "name": "read_file",
+        "arguments": {
+          "path": "README.md"
+        }
+      },
+      "partial": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g1",
+            "name": "search_docs",
+            "arguments": {
+              "query": "provider docs"
+            },
+            "thoughtSignature": "dG9vbC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g2",
+            "name": "read_file",
+            "arguments": {
+              "path": "README.md"
+            }
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 15,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 35,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "responseId": "resp_gem_tools",
+        "rawStopReason": "STOP"
+      }
+    },
+    {
+      "type": "done",
+      "reason": "toolUse",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should search first.",
+            "thinkingSignature": "dGhvdWdodC1zaWctMQ=="
+          },
+          {
+            "type": "text",
+            "text": "Checking docs.",
+            "textSignature": "dGV4dC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g1",
+            "name": "search_docs",
+            "arguments": {
+              "query": "provider docs"
+            },
+            "thoughtSignature": "dG9vbC1zaWctMQ=="
+          },
+          {
+            "type": "toolCall",
+            "id": "call_g2",
+            "name": "read_file",
+            "arguments": {
+              "path": "README.md"
+            }
+          }
+        ],
+        "api": "google-generative-ai",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "usage": {
+          "input": 20,
+          "output": 15,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 5,
+          "totalTokens": 35,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "responseId": "resp_gem_tools",
+        "rawStopReason": "STOP"
+      }
+    }
+  ]
+}

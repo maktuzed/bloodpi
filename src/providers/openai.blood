@@ -45,6 +45,7 @@ pub struct Usage {
     pub total_tokens: u64,
     pub reasoning: Option<u64>,
     pub cost: Cost,
+    pub cache_write_1h: Option<u64>,
 }
 
 pub struct TextBlock {
@@ -55,6 +56,7 @@ pub struct TextBlock {
 pub struct ThinkingBlock {
     pub thinking: str,
     pub thinking_signature: Option<str>,
+    pub redacted: bool,
 }
 
 pub struct ToolCallBlock {
@@ -63,6 +65,7 @@ pub struct ToolCallBlock {
     pub arguments: bloodpi.core.json.Value,
     pub arguments_error: Option<str>,
     pub item_namespace: Option<str>,
+    pub thought_signature: Option<str>,
 }
 
 pub enum ContentBlock {
@@ -245,6 +248,7 @@ pub struct ToolResultMessage {
     pub tool_call_id: str,
     pub tool_name: str,
     pub content: Vec<ToolResultPart>,
+    pub is_error: bool,
 }
 
 pub enum ConversationMessage {
@@ -278,6 +282,7 @@ pub fn empty_usage() -> Usage {
         total_tokens: 0,
         reasoning: Option<u64>.None,
         cost: Cost { input: "0", output: "0", cache_read: "0", cache_write: "0", total: "0", has_total_from_provider: false },
+        cache_write_1h: Option<u64>.None,
     }
 }
 
@@ -361,6 +366,10 @@ pub fn usage_json(usage: Usage) -> bloodpi.core.json.Value {
         c.push("totalFromProvider", jbool(false))
     }
     o.push("cost", jobj(c))
+    match usage.cache_write_1h {
+        .Some(value) => o.push("cacheWrite1h", jnum_u64(value)),
+        .None => (),
+    }
     jobj(o)
 }
 
@@ -378,6 +387,9 @@ pub fn content_block_json(block: ContentBlock, normalize_tool_error: bool) -> bl
             o.push("type", jstr("thinking"))
             o.push("thinking", jstr(thinking.thinking))
             push_opt_str(mut o, "thinkingSignature", thinking.thinking_signature)
+            if thinking.redacted {
+                o.push("redacted", jbool(true))
+            }
             jobj(o)
         },
         .ToolCall(call) => tool_call_json(call, normalize_tool_error),
@@ -402,6 +414,10 @@ pub fn tool_call_json(call: ToolCallBlock, normalize_error: bool) -> bloodpi.cor
     }
     match call.item_namespace {
         .Some(ns) => o.push("namespace", jstr(ns)),
+        .None => (),
+    }
+    match call.thought_signature {
+        .Some(signature) => o.push("thoughtSignature", jstr(signature)),
         .None => (),
     }
     jobj(o)
@@ -1655,6 +1671,7 @@ pub fn parse_chat_usage(raw: bloodpi.core.json.Value, model: Model) -> Usage {
         total_tokens: mut_input + output + cache_read + cache_write,
         reasoning: Option<u64>.Some(reasoning),
         cost: Cost { input: "0", output: "0", cache_read: "0", cache_write: "0", total: "0", has_total_from_provider: false },
+        cache_write_1h: Option<u64>.None,
     }
     calculate_cost(model, usage)
 }
@@ -1825,6 +1842,7 @@ priv fn chat_ensure_thinking(mut state: ChatState, signature: str) -> u64 {
             state.message.content.push(ContentBlock.Thinking(ThinkingBlock {
                 thinking: "",
                 thinking_signature: Option<str>.Some(signature.clone()),
+                redacted: false,
             }))
             state.thinking_index = Option<u64>.Some(index)
             let event = empty_event(.ThinkingStart)
@@ -1854,7 +1872,7 @@ priv fn chat_append_thinking(mut state: ChatState, signature: str, delta: str) {
     let index = chat_ensure_thinking(mut state, signature)
     match state.message.content[index].clone() {
         ContentBlock.Thinking(block) => {
-            let updated = ThinkingBlock { thinking: "${block.thinking}${delta}", thinking_signature: block.thinking_signature.clone() }
+            let updated = ThinkingBlock { thinking: "${block.thinking}${delta}", thinking_signature: block.thinking_signature.clone(), redacted: block.redacted }
             state.message.content[index] = ContentBlock.Thinking(updated)
         },
         _ => (),
@@ -1915,6 +1933,7 @@ priv fn chat_ensure_tool(mut state: ChatState, stream_index: Option<u64>, id: st
                         arguments: block.arguments,
                         arguments_error: block.arguments_error,
                         item_namespace: block.item_namespace,
+                        thought_signature: block.thought_signature,
                     }
                     state.message.content[content_index] = ContentBlock.ToolCall(updated)
                 },
@@ -1930,6 +1949,7 @@ priv fn chat_ensure_tool(mut state: ChatState, stream_index: Option<u64>, id: st
                 arguments: empty_object_value(),
                 arguments_error: Option<str>.None,
                 item_namespace: Option<str>.None,
+                thought_signature: Option<str>.None,
             }
             state.message.content.push(ContentBlock.ToolCall(block))
             state.slots.push(ToolSlot {
@@ -1970,6 +1990,7 @@ priv fn chat_append_tool_delta(mut state: ChatState, stream_index: Option<u64>, 
                             arguments: partial_args,
                             arguments_error: block.arguments_error,
                             item_namespace: block.item_namespace,
+                            thought_signature: block.thought_signature,
                         }
                         state.message.content[content_index] = ContentBlock.ToolCall(updated)
                     },
@@ -2208,6 +2229,7 @@ priv fn chat_finalize_blocks(mut state: ChatState) {
                     arguments: parsed.arguments,
                     arguments_error: parsed.error,
                     item_namespace: block.item_namespace,
+                    thought_signature: block.thought_signature,
                 }
                 state.message.content[index] = ContentBlock.ToolCall(updated.clone())
                 let event = empty_event(.ToolCallEnd)

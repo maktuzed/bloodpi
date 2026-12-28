@@ -189,6 +189,7 @@ priv fn parse_usage(value: bloodpi.core.json.Value) -> bloodpi.providers.openai.
         total_tokens: bloodpi.providers.openai.get_u64(value, "totalTokens") ?? 0,
         reasoning: bloodpi.providers.openai.get_u64(value, "reasoning"),
         cost: cost_value,
+        cache_write_1h: bloodpi.providers.openai.get_u64(value, "cacheWrite1h"),
     }
 }
 
@@ -204,6 +205,10 @@ priv fn parse_assistant(value: bloodpi.core.json.Value) -> bloodpi.providers.ope
             blocks.push(bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
                 thinking: find_str(item, "thinking") ?? "",
                 thinking_signature: find_str(item, "thinkingSignature"),
+                redacted: match bloodpi.providers.openai.get_value(item, "redacted") {
+                    .Some(flag) => flag.as_bool() ?? false,
+                    .None => false,
+                },
             }))
         } else if kind == "text" {
             blocks.push(bloodpi.providers.openai.ContentBlock.Text(bloodpi.providers.openai.TextBlock {
@@ -221,6 +226,7 @@ priv fn parse_assistant(value: bloodpi.core.json.Value) -> bloodpi.providers.ope
                 arguments: args,
                 arguments_error: find_str(item, "argumentsError"),
                 item_namespace: find_str(item, "namespace"),
+                thought_signature: find_str(item, "thoughtSignature"),
             }))
         }
     }
@@ -286,6 +292,10 @@ priv fn parse_context(value: bloodpi.core.json.Value) -> bloodpi.providers.opena
                 tool_call_id: find_str(item, "toolCallId") ?? "",
                 tool_name: find_str(item, "toolName") ?? "",
                 content: parse_tool_parts(content_value),
+                is_error: match bloodpi.providers.openai.get_value(item, "isError") {
+                    .Some(flag) => flag.as_bool() ?? false,
+                    .None => false,
+                },
             }))
         }
     }

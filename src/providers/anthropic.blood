@@ -1,0 +1,1164 @@
+namespace bloodpi.providers.anthropic
+
+// Anthropic Messages transport, matching pi-ai 1.12.0 request and streaming semantics.
+
+priv const ANTHROPIC_VERSION: str = "2023-06-01"
+priv const ANTHROPIC_DEFAULT_TIMEOUT_MS: u64 = 10_000
+
+priv fn jstr(value: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.String(value.clone())
+}
+
+priv fn jnum_u64(value: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.config.json_number_u64(value)
+}
+
+priv fn jnum_raw(value: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: value.clone() })
+}
+
+priv fn jbool(value: bool) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Bool(value)
+}
+
+priv fn jobj(o: bloodpi.core.json.Object) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Object(o.clone())
+}
+
+priv fn jarr(items: Vec<bloodpi.core.json.Value>) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Array(items.clone())
+}
+
+priv fn push_opt_str(mut o: bloodpi.core.json.Object, key: str, value: Option<str>) {
+    match value {
+        .Some(text) => o.push(key, jstr(text)),
+        .None => (),
+    }
+}
+
+priv fn push_opt_u64(mut o: bloodpi.core.json.Object, key: str, value: Option<u64>) {
+    match value {
+        .Some(number) => o.push(key, jnum_u64(number)),
+        .None => (),
+    }
+}
+
+priv fn obj_set(mut o: bloodpi.core.json.Object, key: str, value: bloodpi.core.json.Value) {
+    for i in 0..o.keys.len() {
+        if o.keys[i] == key {
+            o.values[i] = value.clone()
+            return
+        }
+    }
+    o.push(key, value)
+}
+
+priv fn obj_with(o: bloodpi.core.json.Object, key: str, value: bloodpi.core.json.Value) -> bloodpi.core.json.Object {
+    let out = bloodpi.core.json.Object.new()
+    let replacement = value.clone()
+    let replaced = false
+    for i in 0..o.keys.len() {
+        if o.keys[i] == key {
+            out.push(o.keys[i].clone(), replacement)
+            replaced = true
+        } else {
+            out.push(o.keys[i].clone(), o.values[i])
+        }
+    }
+    if !replaced {
+        out.push(key, replacement)
+    }
+    out
+}
+
+priv fn set_header(mut headers: Vec<bloodpi.providers.openai.HeaderPair>, name: str, value: str) {
+    for i in 0..headers.len() {
+        if std.text.eq_ignore_ascii_case(headers[i].name, name) {
+            headers[i].value = value.clone()
+            return
+        }
+    }
+    headers.push(bloodpi.providers.openai.HeaderPair { name: name.clone(), value: value.clone() })
+}
+
+priv fn empty_event(kind: bloodpi.providers.openai.EventKind) -> bloodpi.providers.openai.Event {
+    bloodpi.providers.openai.Event {
+        kind: kind,
+        content_index: Option<u64>.None,
+        delta: Option<str>.None,
+        content: Option<str>.None,
+        tool_call: Option<bloodpi.providers.openai.ToolCallBlock>.None,
+        reason: Option<bloodpi.providers.openai.StopReason>.None,
+        partial: Option<bloodpi.providers.openai.AssistantMessage>.None,
+        message: Option<bloodpi.providers.openai.AssistantMessage>.None,
+        error: Option<bloodpi.providers.openai.AssistantMessage>.None,
+    }
+}
+
+priv fn cache_control_value(model: bloodpi.providers.openai.Model, retention: str) -> Option<bloodpi.core.json.Value> {
+    if retention == "none" {
+        return Option<bloodpi.core.json.Value>.None
+    }
+    let o = bloodpi.core.json.Object.new()
+    o.push("type", jstr("ephemeral"))
+    if retention == "long" && model.supports_long_cache_retention {
+        o.push("ttl", jstr("1h"))
+    }
+    Option<bloodpi.core.json.Value>.Some(jobj(o))
+}
+
+priv fn supports_image(model: bloodpi.providers.openai.Model) -> bool {
+    for item in model.input {
+        if item == "image" {
+            return true
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// Request shaping
+
+pub fn convert_anthropic_image(block: bloodpi.providers.openai.ImageBlock) -> bloodpi.core.json.Value {
+    let source = bloodpi.core.json.Object.new()
+    source.push("type", jstr("base64"))
+    source.push("media_type", jstr(block.mime_type))
+    source.push("data", jstr(block.data))
+    let o = bloodpi.core.json.Object.new()
+    o.push("type", jstr("image"))
+    o.push("source", jobj(source))
+    jobj(o)
+}
+
+pub fn convert_anthropic_tools(tools: Vec<bloodpi.providers.openai.ContextTool>, cache: Option<bloodpi.core.json.Value>) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    let count = tools.len()
+    for i in 0..count {
+        let tool = tools[i].clone()
+        let o = bloodpi.core.json.Object.new()
+        o.push("name", jstr(tool.name))
+        o.push("description", jstr(tool.description))
+        o.push("eager_input_streaming", jbool(true))
+        let schema = tool.parameters.clone()
+        let input_schema = bloodpi.core.json.Object.new()
+        input_schema.push("type", jstr(bloodpi.providers.openai.get_str(schema, "type") ?? "object"))
+        match bloodpi.providers.openai.get_value(schema, "properties") {
+            .Some(value) => input_schema.push("properties", value),
+            .None => input_schema.push("properties", jobj(bloodpi.core.json.Object.new())),
+        }
+        match bloodpi.providers.openai.get_value(schema, "required") {
+            .Some(value) => input_schema.push("required", value),
+            .None => input_schema.push("required", jarr([])),
+        }
+        match bloodpi.providers.openai.get_value(schema, "additionalProperties") {
+            .Some(value) => input_schema.push("additionalProperties", value),
+            .None => (),
+        }
+        match bloodpi.providers.openai.get_value(schema, "$$schema") {
+            .Some(value) => input_schema.push("$$schema", value),
+            .None => (),
+        }
+        match bloodpi.providers.openai.get_value(schema, "$$defs") {
+            .Some(value) => input_schema.push("$$defs", value),
+            .None => (),
+        }
+        match bloodpi.providers.openai.get_value(schema, "definitions") {
+            .Some(value) => input_schema.push("definitions", value),
+            .None => (),
+        }
+        o.push("input_schema", jobj(input_schema))
+        if i == count - 1 {
+            match cache {
+                .Some(value) => o.push("cache_control", value),
+                .None => (),
+            }
+        }
+        out.push(jobj(o))
+    }
+    out
+}
+
+priv fn tool_result_content_json(content: Vec<bloodpi.providers.openai.ToolResultPart>) -> bloodpi.core.json.Value {
+    let has_images = false
+    for part in content.clone() {
+        match part {
+            bloodpi.providers.openai.ToolResultPart.Image(_) => has_images = true,
+            _ => (),
+        }
+    }
+    if !has_images {
+        let texts: Vec<str> = []
+        for part in content {
+            match part {
+                bloodpi.providers.openai.ToolResultPart.Text(text) => texts.push(text.clone()),
+                bloodpi.providers.openai.ToolResultPart.Image(_) => (),
+            }
+        }
+        return jstr(std.text.join(texts, "\n"))
+    }
+    let blocks: Vec<bloodpi.core.json.Value> = []
+    let has_text = false
+    for part in content {
+        match part {
+            bloodpi.providers.openai.ToolResultPart.Text(text) => {
+                let b = bloodpi.core.json.Object.new()
+                b.push("type", jstr("text"))
+                b.push("text", jstr(text))
+                blocks.push(jobj(b))
+                has_text = true
+            },
+            bloodpi.providers.openai.ToolResultPart.Image(image) => blocks.push(convert_anthropic_image(image)),
+        }
+    }
+    if !has_text {
+        let placeholder = bloodpi.core.json.Object.new()
+        placeholder.push("type", jstr("text"))
+        placeholder.push("text", jstr("(see attached image)"))
+        let full: Vec<bloodpi.core.json.Value> = [jobj(placeholder)]
+        for b in blocks {
+            full.push(b.clone())
+        }
+        return jarr(full)
+    }
+    jarr(blocks)
+}
+
+pub fn convert_anthropic_messages(model: bloodpi.providers.openai.Model, context: bloodpi.providers.openai.Context, cache: Option<bloodpi.core.json.Value>) -> Vec<bloodpi.core.json.Value> {
+    let params: Vec<bloodpi.core.json.Value> = []
+    let messages = context.messages
+    let mut_i = 0
+    loop {
+        if mut_i >= messages.len() {
+            break
+        }
+        match messages[mut_i].clone() {
+            bloodpi.providers.openai.ConversationMessage.User(user) => {
+                match user.content {
+                    bloodpi.providers.openai.UserContent.Plain(text) => {
+                        if text.trim().len() > 0 {
+                            let o = bloodpi.core.json.Object.new()
+                            o.push("role", jstr("user"))
+                            o.push("content", jstr(text))
+                            params.push(jobj(o))
+                        }
+                    },
+                    bloodpi.providers.openai.UserContent.Parts(parts) => {
+                        let blocks: Vec<bloodpi.core.json.Value> = []
+                        for part in parts {
+                            match part {
+                                bloodpi.providers.openai.UserPart.Text(text) => {
+                                    if text.trim().len() > 0 {
+                                        let b = bloodpi.core.json.Object.new()
+                                        b.push("type", jstr("text"))
+                                        b.push("text", jstr(text))
+                                        blocks.push(jobj(b))
+                                    }
+                                },
+                                bloodpi.providers.openai.UserPart.Image(image) => blocks.push(convert_anthropic_image(image)),
+                            }
+                        }
+                        if blocks.len() > 0 {
+                            let o = bloodpi.core.json.Object.new()
+                            o.push("role", jstr("user"))
+                            o.push("content", jarr(blocks))
+                            params.push(jobj(o))
+                        }
+                    },
+                }
+                mut_i = mut_i + 1
+            },
+            bloodpi.providers.openai.ConversationMessage.Assistant(assistant) => {
+                let same_model = assistant.provider == model.provider && assistant.api == model.api && assistant.model == model.id
+                let blocks: Vec<bloodpi.core.json.Value> = []
+                for block in assistant.content {
+                    match block {
+                        bloodpi.providers.openai.ContentBlock.Text(text_block) => {
+                            if text_block.text.trim().len() > 0 {
+                                let b = bloodpi.core.json.Object.new()
+                                b.push("type", jstr("text"))
+                                b.push("text", jstr(text_block.text))
+                                blocks.push(jobj(b))
+                            }
+                        },
+                        bloodpi.providers.openai.ContentBlock.Thinking(thinking) => {
+                            if thinking.redacted {
+                                let b = bloodpi.core.json.Object.new()
+                                b.push("type", jstr("redacted_thinking"))
+                                b.push("data", jstr(thinking.thinking_signature ?? ""))
+                                blocks.push(jobj(b))
+                            } else if same_model {
+                                let signature = thinking.thinking_signature ?? ""
+                                if signature.len() > 0 {
+                                    let b = bloodpi.core.json.Object.new()
+                                    b.push("type", jstr("thinking"))
+                                    b.push("thinking", jstr(thinking.thinking))
+                                    b.push("signature", jstr(signature))
+                                    blocks.push(jobj(b))
+                                } else if thinking.thinking.trim().len() > 0 {
+                                    let b = bloodpi.core.json.Object.new()
+                                    b.push("type", jstr("text"))
+                                    b.push("text", jstr(thinking.thinking))
+                                    blocks.push(jobj(b))
+                                }
+                            } else if thinking.thinking.trim().len() > 0 {
+                                let b = bloodpi.core.json.Object.new()
+                                b.push("type", jstr("text"))
+                                b.push("text", jstr(thinking.thinking))
+                                blocks.push(jobj(b))
+                            }
+                        },
+                        bloodpi.providers.openai.ContentBlock.ToolCall(call) => {
+                            let b = bloodpi.core.json.Object.new()
+                            b.push("type", jstr("tool_use"))
+                            b.push("id", jstr(call.id))
+                            b.push("name", jstr(call.name))
+                            b.push("input", call.arguments)
+                            blocks.push(jobj(b))
+                        },
+                    }
+                }
+                if blocks.len() > 0 {
+                    let o = bloodpi.core.json.Object.new()
+                    o.push("role", jstr("assistant"))
+                    o.push("content", jarr(blocks))
+                    params.push(jobj(o))
+                }
+                mut_i = mut_i + 1
+            },
+            bloodpi.providers.openai.ConversationMessage.ToolResult(_) => {
+                let tool_results: Vec<bloodpi.core.json.Value> = []
+                let error_extras: Vec<bloodpi.core.json.Value> = []
+                let mut_j = mut_i
+                loop {
+                    if mut_j >= messages.len() {
+                        break
+                    }
+                    match messages[mut_j].clone() {
+                        bloodpi.providers.openai.ConversationMessage.ToolResult(result) => {
+                            let content_texts: Vec<str> = []
+                            let image_parts: Vec<bloodpi.providers.openai.ImageBlock> = []
+                            for part in result.content.clone() {
+                                match part {
+                                    bloodpi.providers.openai.ToolResultPart.Text(text) => content_texts.push(text.clone()),
+                                    bloodpi.providers.openai.ToolResultPart.Image(image) => {
+                                        if supports_image(model) {
+                                            image_parts.push(image.clone())
+                                        }
+                                    },
+                                }
+                            }
+                            let tr = bloodpi.core.json.Object.new()
+                            tr.push("type", jstr("tool_result"))
+                            tr.push("tool_use_id", jstr(result.tool_call_id))
+                            if result.is_error && image_parts.len() > 0 {
+                                let mut_text = std.text.join(content_texts, "\n")
+                                let merged = if mut_text.len() == 0 {
+                                    "(image attached after the tool results)"
+                                } else {
+                                    "${mut_text}\n(image attached after the tool results)"
+                                }
+                                tr.push("content", jstr(merged))
+                                tr.push("is_error", jbool(result.is_error))
+                                let caption = bloodpi.core.json.Object.new()
+                                caption.push("type", jstr("text"))
+                                caption.push("text", jstr("Images from the error result of tool call ${result.tool_call_id} (${result.tool_name}):"))
+                                error_extras.push(jobj(caption))
+                                for image in image_parts {
+                                    error_extras.push(convert_anthropic_image(image))
+                                }
+                            } else {
+                                let content_value = tool_result_content_json(result.content)
+                                tr.push("content", content_value)
+                                tr.push("is_error", jbool(result.is_error))
+                            }
+                            tool_results.push(jobj(tr))
+                            mut_j = mut_j + 1
+                        },
+                        _ => break,
+                    }
+                }
+                let user_o = bloodpi.core.json.Object.new()
+                user_o.push("role", jstr("user"))
+                let content_blocks: Vec<bloodpi.core.json.Value> = []
+                for item in tool_results {
+                    content_blocks.push(item.clone())
+                }
+                for item in error_extras {
+                    content_blocks.push(item.clone())
+                }
+                user_o.push("content", jarr(content_blocks))
+                params.push(jobj(user_o))
+                mut_i = mut_j
+            },
+        }
+    }
+    match cache {
+        .None => params,
+        .Some(cache_value) => {
+            if params.len() == 0 {
+                return params
+            }
+            let out = params.clone()
+            let last_index = out.len() - 1
+            let last = out[last_index].clone()
+            let role = bloodpi.providers.openai.get_str(last, "role") ?? ""
+            if role != "user" && role != "system" {
+                return out
+            }
+            match get_last_content_marker(last, cache_value) {
+                .Some(updated) => {
+                    out[last_index] = updated
+                    out
+                },
+                .None => out,
+            }
+        },
+    }
+}
+
+priv fn get_last_content_marker(last: bloodpi.core.json.Value, cache: bloodpi.core.json.Value) -> Option<bloodpi.core.json.Value> {
+    match last {
+        bloodpi.core.json.Value.Object(o) => {
+            match bloodpi.providers.openai.get_value(last, "content") {
+                .Some(content) => match content {
+                    bloodpi.core.json.Value.String(text) => {
+                        let block = bloodpi.core.json.Object.new()
+                        block.push("type", jstr("text"))
+                        block.push("text", jstr(text))
+                        block.push("cache_control", cache)
+                        let blocks: Vec<bloodpi.core.json.Value> = [jobj(block)]
+                        let updated = obj_with(o, "content", jarr(blocks))
+                        Option<bloodpi.core.json.Value>.Some(jobj(updated))
+                    },
+                    bloodpi.core.json.Value.Array(blocks) => {
+                        if blocks.len() == 0 {
+                            return Option<bloodpi.core.json.Value>.None
+                        }
+                        let last_index = blocks.len() - 1
+                        let last_block = blocks[last_index].clone()
+                        let block_type = bloodpi.providers.openai.get_str(last_block, "type") ?? ""
+                        if block_type == "text" || block_type == "image" || block_type == "tool_result" {
+                            match last_block {
+                                bloodpi.core.json.Value.Object(block_obj) => {
+                                    let updated_block = obj_with(block_obj, "cache_control", cache)
+                                    let updated_blocks = blocks.clone()
+                                    updated_blocks[last_index] = jobj(updated_block)
+                                    let updated = obj_with(o, "content", jarr(updated_blocks))
+                                    Option<bloodpi.core.json.Value>.Some(jobj(updated))
+                                },
+                                _ => Option<bloodpi.core.json.Value>.None,
+                            }
+                        } else {
+                            Option<bloodpi.core.json.Value>.None
+                        }
+                    },
+                    _ => Option<bloodpi.core.json.Value>.None,
+                },
+                .None => Option<bloodpi.core.json.Value>.None,
+            }
+        },
+        _ => Option<bloodpi.core.json.Value>.None,
+    }
+}
+
+pub fn build_anthropic_request(model: bloodpi.providers.openai.Model, context: bloodpi.providers.openai.Context, options: bloodpi.providers.openai.Options) -> bloodpi.core.json.Value {
+    let retention = bloodpi.providers.openai.resolve_cache_retention(options)
+    let cache = cache_control_value(model, retention)
+    let body = bloodpi.core.json.Object.new()
+    body.push("model", jstr(model.id))
+    let messages_value = convert_anthropic_messages(model, context, cache)
+    body.push("messages", jarr(messages_value))
+    let max_tokens = match options.max_tokens {
+        .Some(value) => value,
+        .None => model.max_tokens,
+    }
+    body.push("max_tokens", jnum_u64(max_tokens))
+    body.push("stream", jbool(true))
+    if context.system_prompt.trim().len() > 0 {
+        let sys_block = bloodpi.core.json.Object.new()
+        sys_block.push("type", jstr("text"))
+        sys_block.push("text", jstr(context.system_prompt))
+        match cache {
+            .Some(value) => sys_block.push("cache_control", value),
+            .None => (),
+        }
+        let sys_list: Vec<bloodpi.core.json.Value> = [jobj(sys_block)]
+        body.push("system", jarr(sys_list))
+    }
+    match options.temperature {
+        .Some(raw) => {
+            if raw.trim().len() > 0 {
+                body.push("temperature", jnum_raw(raw))
+            }
+        },
+        .None => (),
+    }
+    if context.tools.len() > 0 {
+        body.push("tools", jarr(convert_anthropic_tools(context.tools, cache)))
+    }
+    match options.tool_choice {
+        .Some(choice) => {
+            let tc = bloodpi.core.json.Object.new()
+            tc.push("type", jstr(choice))
+            body.push("tool_choice", jobj(tc))
+        },
+        .None => (),
+    }
+    jobj(body)
+}
+
+pub fn build_anthropic_headers(options: bloodpi.providers.openai.Options) -> Vec<bloodpi.providers.openai.HeaderPair> {
+    let headers: Vec<bloodpi.providers.openai.HeaderPair> = []
+    if options.api_key.len() > 0 {
+        set_header(mut headers, "x-api-key", options.api_key)
+    }
+    set_header(mut headers, "anthropic-version", ANTHROPIC_VERSION)
+    set_header(mut headers, "anthropic-dangerous-direct-browser-access", "true")
+    set_header(mut headers, "content-type", "application/json")
+    set_header(mut headers, "accept", "application/json")
+    for header in options.headers {
+        set_header(mut headers, header.name, header.value)
+    }
+    headers
+}
+
+// ---------------------------------------------------------------------------
+// Stop reason mapping
+
+pub struct AnthropicStopMapping {
+    pub reason: bloodpi.providers.openai.StopReason,
+    pub error_message: Option<str>,
+}
+
+pub fn map_anthropic_stop_reason(reason: str, explanation: Option<str>) -> AnthropicStopMapping {
+    if reason == "end_turn" {
+        return AnthropicStopMapping { reason: .Stop, error_message: Option<str>.None }
+    }
+    if reason == "max_tokens" {
+        return AnthropicStopMapping { reason: .Length, error_message: Option<str>.None }
+    }
+    if reason == "tool_use" {
+        return AnthropicStopMapping { reason: .ToolUse, error_message: Option<str>.None }
+    }
+    if reason == "refusal" {
+        let message = match explanation {
+            .Some(value) => {
+                if value.len() > 0 {
+                    value.clone()
+                } else {
+                    "The model refused to complete the request"
+                }
+            },
+            .None => "The model refused to complete the request",
+        }
+        return AnthropicStopMapping { reason: .Error, error_message: Option<str>.Some(message.clone()) }
+    }
+    if reason == "pause_turn" || reason == "stop_sequence" {
+        return AnthropicStopMapping { reason: .Stop, error_message: Option<str>.None }
+    }
+    if reason == "sensitive" {
+        return AnthropicStopMapping { reason: .Error, error_message: Option<str>.Some("Provider stopped with: sensitive") }
+    }
+    if reason == "schema_enforcement_failed" {
+        return AnthropicStopMapping {
+            reason: .Error,
+            error_message: Option<str>.Some("Claude's output did not match a strict schema (schema_enforcement_failed); the request can be sent again"),
+        }
+    }
+    AnthropicStopMapping { reason: .Error, error_message: Option<str>.Some("Unhandled stop reason: ${reason}") }
+}
+
+// ---------------------------------------------------------------------------
+// Streaming state machine
+
+priv struct AnthOpenBlock {
+    anthropic_index: u64,
+    content_index: u64,
+    kind: str,
+    raw: str,
+}
+
+priv struct AnthState {
+    message: bloodpi.providers.openai.AssistantMessage,
+    events: Vec<bloodpi.providers.openai.Event>,
+    blocks: Vec<AnthOpenBlock>,
+    saw_start: bool,
+    saw_end: bool,
+}
+
+priv fn anth_state_new(model: bloodpi.providers.openai.Model) -> AnthState {
+    AnthState {
+        message: bloodpi.providers.openai.new_assistant_message(model),
+        events: [],
+        blocks: [],
+        saw_start: false,
+        saw_end: false,
+    }
+}
+
+priv fn anth_push_partial(mut state: AnthState, mut event: bloodpi.providers.openai.Event) {
+    event.partial = Option<bloodpi.providers.openai.AssistantMessage>.Some(state.message.clone())
+    state.events.push(event.clone())
+}
+
+priv fn anth_find_block(state: AnthState, anthropic_index: u64) -> Option<u64> {
+    for i in 0..state.blocks.len() {
+        if state.blocks[i].anthropic_index == anthropic_index {
+            return Option<u64>.Some(i)
+        }
+    }
+    Option<u64>.None
+}
+
+priv fn anth_take_block(mut state: AnthState, anthropic_index: u64) -> Option<AnthOpenBlock> {
+    let found: Option<AnthOpenBlock> = Option<AnthOpenBlock>.None
+    let remaining: Vec<AnthOpenBlock> = []
+    for i in 0..state.blocks.len() {
+        if state.blocks[i].anthropic_index == anthropic_index && found.is_none() {
+            found = Option<AnthOpenBlock>.Some(state.blocks[i].clone())
+        } else {
+            remaining.push(state.blocks[i].clone())
+        }
+    }
+    state.blocks = remaining
+    found
+}
+
+priv fn anth_parse_message_usage(raw: bloodpi.core.json.Value, model: bloodpi.providers.openai.Model) -> bloodpi.providers.openai.Usage {
+    let input = bloodpi.providers.openai.get_u64(raw, "input_tokens") ?? 0
+    let output = bloodpi.providers.openai.get_u64(raw, "output_tokens") ?? 0
+    let cache_read = bloodpi.providers.openai.get_u64(raw, "cache_read_input_tokens") ?? 0
+    let cache_write = bloodpi.providers.openai.get_u64(raw, "cache_creation_input_tokens") ?? 0
+    let cache_write_1h: u64 = 0
+    match bloodpi.providers.openai.get_value(raw, "cache_creation") {
+        .Some(creation) => {
+            let value = bloodpi.providers.openai.get_u64(creation, "ephemeral_1h_input_tokens") ?? 0
+            cache_write_1h = value
+        },
+        .None => (),
+    }
+    let reasoning = match bloodpi.providers.openai.get_value(raw, "output_tokens_details") {
+        .Some(details) => bloodpi.providers.openai.get_u64(details, "thinking_tokens"),
+        .None => Option<u64>.None,
+    }
+    let usage = bloodpi.providers.openai.Usage {
+        input: input,
+        output: output,
+        cache_read: cache_read,
+        cache_write: cache_write,
+        total_tokens: input + output + cache_read + cache_write,
+        reasoning: reasoning,
+        cost: bloodpi.providers.openai.empty_usage().cost,
+        cache_write_1h: Option<u64>.Some(cache_write_1h),
+    }
+    bloodpi.providers.openai.calculate_cost(model, usage)
+}
+
+priv fn anth_update_delta_usage(mut state: AnthState, raw: bloodpi.core.json.Value, model: bloodpi.providers.openai.Model) {
+    match bloodpi.providers.openai.get_u64(raw, "input_tokens") {
+        .Some(value) => state.message.usage.input = value,
+        .None => (),
+    }
+    match bloodpi.providers.openai.get_u64(raw, "output_tokens") {
+        .Some(value) => state.message.usage.output = value,
+        .None => (),
+    }
+    match bloodpi.providers.openai.get_u64(raw, "cache_read_input_tokens") {
+        .Some(value) => state.message.usage.cache_read = value,
+        .None => (),
+    }
+    match bloodpi.providers.openai.get_u64(raw, "cache_creation_input_tokens") {
+        .Some(value) => state.message.usage.cache_write = value,
+        .None => (),
+    }
+    match bloodpi.providers.openai.get_value(raw, "cache_creation") {
+        .Some(creation) => match bloodpi.providers.openai.get_u64(creation, "ephemeral_1h_input_tokens") {
+            .Some(value) => state.message.usage.cache_write_1h = Option<u64>.Some(value),
+            .None => (),
+        },
+        .None => (),
+    }
+    match bloodpi.providers.openai.get_value(raw, "output_tokens_details") {
+        .Some(details) => match bloodpi.providers.openai.get_u64(details, "thinking_tokens") {
+            .Some(value) => state.message.usage.reasoning = Option<u64>.Some(value),
+            .None => (),
+        },
+        .None => (),
+    }
+    let current = state.message.usage.clone()
+    let total = current.input + current.output + current.cache_read + current.cache_write
+    state.message.usage.total_tokens = total
+    state.message.usage = bloodpi.providers.openai.calculate_cost(model, state.message.usage)
+}
+
+priv fn anth_process_content_start(mut state: AnthState, model: bloodpi.providers.openai.Model, event: bloodpi.core.json.Value) -> Option<str> {
+    let index = bloodpi.providers.openai.get_u64(event, "index") ?? 0
+    let block = match bloodpi.providers.openai.get_value(event, "content_block") {
+        .Some(value) => value,
+        .None => return Option<str>.Some("Anthropic content_block_start missing content_block"),
+    }
+    let kind = bloodpi.providers.openai.get_str(block, "type") ?? ""
+    if kind == "text" {
+        let content_index = state.message.content.len()
+        let text = bloodpi.providers.openai.get_str(block, "text") ?? ""
+        state.message.content.push(bloodpi.providers.openai.ContentBlock.Text(bloodpi.providers.openai.TextBlock {
+            text: text,
+            text_signature: Option<str>.None,
+        }))
+        state.blocks.push(AnthOpenBlock { anthropic_index: index, content_index: content_index, kind: "text", raw: "" })
+        let out = empty_event(.TextStart)
+        out.content_index = Option<u64>.Some(content_index)
+        anth_push_partial(mut state, mut out)
+        return Option<str>.None
+    }
+    if kind == "thinking" {
+        let content_index = state.message.content.len()
+        let thinking = bloodpi.providers.openai.get_str(block, "thinking") ?? ""
+        let signature = bloodpi.providers.openai.get_str(block, "signature") ?? ""
+        state.message.content.push(bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
+            thinking: thinking,
+            thinking_signature: Option<str>.Some(signature),
+            redacted: false,
+        }))
+        state.blocks.push(AnthOpenBlock { anthropic_index: index, content_index: content_index, kind: "thinking", raw: "" })
+        let out = empty_event(.ThinkingStart)
+        out.content_index = Option<u64>.Some(content_index)
+        anth_push_partial(mut state, mut out)
+        return Option<str>.None
+    }
+    if kind == "redacted_thinking" {
+        let content_index = state.message.content.len()
+        let data = bloodpi.providers.openai.get_str(block, "data") ?? ""
+        state.message.content.push(bloodpi.providers.openai.ContentBlock.Thinking(bloodpi.providers.openai.ThinkingBlock {
+            thinking: "[Reasoning redacted]",
+            thinking_signature: Option<str>.Some(data.clone()),
+            redacted: true,
+        }))
+        state.blocks.push(AnthOpenBlock { anthropic_index: index, content_index: content_index, kind: "thinking", raw: "" })
+        let out = empty_event(.ThinkingStart)
+        out.content_index = Option<u64>.Some(content_index)
+        anth_push_partial(mut state, mut out)
+        return Option<str>.None
+    }
+    if kind == "tool_use" {
+        let content_index = state.message.content.len()
+        let id = bloodpi.providers.openai.get_str(block, "id") ?? ""
+        let name = bloodpi.providers.openai.get_str(block, "name") ?? ""
+        let arguments = match bloodpi.providers.openai.get_value(block, "input") {
+            .Some(value) => value,
+            .None => bloodpi.providers.openai.empty_object_value(),
+        }
+        state.message.content.push(bloodpi.providers.openai.ContentBlock.ToolCall(bloodpi.providers.openai.ToolCallBlock {
+            id: id,
+            name: name,
+            arguments: arguments,
+            arguments_error: Option<str>.None,
+            item_namespace: Option<str>.None,
+            thought_signature: Option<str>.None,
+        }))
+        state.blocks.push(AnthOpenBlock { anthropic_index: index, content_index: content_index, kind: "toolCall", raw: "" })
+        let out = empty_event(.ToolCallStart)
+        out.content_index = Option<u64>.Some(content_index)
+        anth_push_partial(mut state, mut out)
+    }
+    // keep model parameter used for signature parity with other processors
+    let _model_used = model.id
+    Option<str>.None
+}
+
+priv fn anth_process_delta(mut state: AnthState, event: bloodpi.core.json.Value) -> Option<str> {
+    let index = bloodpi.providers.openai.get_u64(event, "index") ?? 0
+    let block = match bloodpi.providers.openai.get_value(event, "delta") {
+        .Some(value) => value,
+        .None => return Option<str>.None,
+    }
+    let delta_type = bloodpi.providers.openai.get_str(block, "type") ?? ""
+    let open_index = match anth_find_block(state, index) {
+        .Some(found) => found,
+        .None => return Option<str>.None,
+    }
+    let content_index = state.blocks[open_index].content_index
+    let kind = state.blocks[open_index].kind.clone()
+    if delta_type == "text_delta" && kind == "text" {
+        let delta = bloodpi.providers.openai.get_str(block, "text") ?? ""
+        match state.message.content[content_index].clone() {
+            bloodpi.providers.openai.ContentBlock.Text(current) => {
+                let updated = bloodpi.providers.openai.TextBlock { text: "${current.text}${delta}", text_signature: current.text_signature }
+                state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Text(updated)
+            },
+            _ => (),
+        }
+        let out = empty_event(.TextDelta)
+        out.content_index = Option<u64>.Some(content_index)
+        out.delta = Option<str>.Some(delta)
+        anth_push_partial(mut state, mut out)
+    } else if delta_type == "thinking_delta" && kind == "thinking" {
+        let delta = bloodpi.providers.openai.get_str(block, "thinking") ?? ""
+        match state.message.content[content_index].clone() {
+            bloodpi.providers.openai.ContentBlock.Thinking(current) => {
+                let updated = bloodpi.providers.openai.ThinkingBlock {
+                    thinking: "${current.thinking}${delta}",
+                    thinking_signature: current.thinking_signature,
+                    redacted: current.redacted,
+                }
+                state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Thinking(updated)
+            },
+            _ => (),
+        }
+        let out = empty_event(.ThinkingDelta)
+        out.content_index = Option<u64>.Some(content_index)
+        out.delta = Option<str>.Some(delta)
+        anth_push_partial(mut state, mut out)
+    } else if delta_type == "signature_delta" && kind == "thinking" {
+        let delta = bloodpi.providers.openai.get_str(block, "signature") ?? ""
+        match state.message.content[content_index].clone() {
+            bloodpi.providers.openai.ContentBlock.Thinking(current) => {
+                let existing = current.thinking_signature ?? ""
+                let updated = bloodpi.providers.openai.ThinkingBlock {
+                    thinking: current.thinking,
+                    thinking_signature: Option<str>.Some("${existing}${delta}"),
+                    redacted: current.redacted,
+                }
+                state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.Thinking(updated)
+            },
+            _ => (),
+        }
+    } else if delta_type == "input_json_delta" && kind == "toolCall" {
+        let partial = bloodpi.providers.openai.get_str(block, "partial_json") ?? ""
+        let raw = "${state.blocks[open_index].raw}${partial}"
+        state.blocks[open_index].raw = raw.clone()
+        let parsed = bloodpi.providers.openai.partial_tool_arguments(raw)
+        match state.message.content[content_index].clone() {
+            bloodpi.providers.openai.ContentBlock.ToolCall(current) => {
+                let updated = bloodpi.providers.openai.ToolCallBlock {
+                    id: current.id,
+                    name: current.name,
+                    arguments: parsed,
+                    arguments_error: current.arguments_error,
+                    item_namespace: current.item_namespace,
+                    thought_signature: current.thought_signature,
+                }
+                state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.ToolCall(updated)
+            },
+            _ => (),
+        }
+        let out = empty_event(.ToolCallDelta)
+        out.content_index = Option<u64>.Some(content_index)
+        out.delta = Option<str>.Some(partial)
+        anth_push_partial(mut state, mut out)
+    }
+    Option<str>.None
+}
+
+priv fn anth_process_stop(mut state: AnthState, event: bloodpi.core.json.Value) {
+    let index = bloodpi.providers.openai.get_u64(event, "index") ?? 0
+    let taken = anth_take_block(mut state, index)
+    match taken {
+        .Some(open) => {
+            let content_index = open.content_index
+            match state.message.content[content_index].clone() {
+                bloodpi.providers.openai.ContentBlock.Text(block) => {
+                    let out = empty_event(.TextEnd)
+                    out.content_index = Option<u64>.Some(content_index)
+                    out.content = Option<str>.Some(block.text)
+                    anth_push_partial(mut state, mut out)
+                },
+                bloodpi.providers.openai.ContentBlock.Thinking(block) => {
+                    let out = empty_event(.ThinkingEnd)
+                    out.content_index = Option<u64>.Some(content_index)
+                    out.content = Option<str>.Some(block.thinking)
+                    anth_push_partial(mut state, mut out)
+                },
+                bloodpi.providers.openai.ContentBlock.ToolCall(block) => {
+                    let parsed = bloodpi.providers.openai.parse_tool_arguments(open.raw)
+                    let updated = bloodpi.providers.openai.ToolCallBlock {
+                        id: block.id,
+                        name: block.name,
+                        arguments: parsed.arguments,
+                        arguments_error: parsed.error,
+                        item_namespace: block.item_namespace,
+                        thought_signature: block.thought_signature,
+                    }
+                    state.message.content[content_index] = bloodpi.providers.openai.ContentBlock.ToolCall(updated.clone())
+                    let out = empty_event(.ToolCallEnd)
+                    out.content_index = Option<u64>.Some(content_index)
+                    out.tool_call = Option<bloodpi.providers.openai.ToolCallBlock>.Some(updated)
+                    anth_push_partial(mut state, mut out)
+                },
+            }
+        },
+        .None => (),
+    }
+}
+
+priv fn anth_process_event(mut state: AnthState, model: bloodpi.providers.openai.Model, event_name: str, data: str) -> Option<str> {
+    let known = event_name == "message_start" || event_name == "message_delta" || event_name == "message_stop" || event_name == "content_block_start" || event_name == "content_block_delta" || event_name == "content_block_stop"
+    if !known {
+        return Option<str>.None
+    }
+    let parsed_opt = try {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(data)?)
+    } catch {
+        bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+    }
+    let event = match parsed_opt {
+        .Some(value) => value,
+        .None => return Option<str>.Some("Could not parse Anthropic SSE event ${event_name}; data=${data}"),
+    }
+    let event_type = bloodpi.providers.openai.get_str(event, "type") ?? event_name
+    if event_type == "message_start" {
+        state.saw_start = true
+        let message = match bloodpi.providers.openai.get_value(event, "message") {
+            .Some(value) => value,
+            .None => return Option<str>.None,
+        }
+        match bloodpi.providers.openai.get_str(message, "id") {
+            .Some(id) => {
+                if id.len() > 0 {
+                    state.message.response_id = Option<str>.Some(id)
+                }
+            },
+            .None => (),
+        }
+        match bloodpi.providers.openai.get_str(message, "model") {
+            .Some(response_model) => {
+                if response_model != model.id {
+                    state.message.response_model = Option<str>.Some(response_model)
+                }
+            },
+            .None => (),
+        }
+        match bloodpi.providers.openai.get_value(message, "usage") {
+            .Some(raw_usage) => state.message.usage = anth_parse_message_usage(raw_usage, model),
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "content_block_start" {
+        return anth_process_content_start(mut state, model, event)
+    }
+    if event_type == "content_block_delta" {
+        return anth_process_delta(mut state, event)
+    }
+    if event_type == "content_block_stop" {
+        anth_process_stop(mut state, event)
+        return Option<str>.None
+    }
+    if event_type == "message_delta" {
+        match bloodpi.providers.openai.get_value(event, "delta") {
+            .Some(delta) => {
+                let reason = bloodpi.providers.openai.get_str(delta, "stop_reason")
+                match reason {
+                    .Some(stop_reason) => {
+                        if stop_reason.len() > 0 {
+                            state.message.raw_stop_reason = Option<str>.Some(stop_reason.clone())
+                            let explanation = match bloodpi.providers.openai.get_value(delta, "stop_details") {
+                                .Some(details) => bloodpi.providers.openai.get_str(details, "explanation"),
+                                .None => Option<str>.None,
+                            }
+                            let mapped = map_anthropic_stop_reason(stop_reason, explanation)
+                            state.message.stop_reason = mapped.reason
+                            match mapped.error_message {
+                                .Some(text) => state.message.error_message = Option<str>.Some(text),
+                                .None => (),
+                            }
+                        }
+                    },
+                    .None => (),
+                }
+            },
+            .None => (),
+        }
+        match bloodpi.providers.openai.get_value(event, "usage") {
+            .Some(raw_usage) => anth_update_delta_usage(mut state, raw_usage, model),
+            .None => (),
+        }
+        return Option<str>.None
+    }
+    if event_type == "message_stop" {
+        state.saw_end = true
+    }
+    Option<str>.None
+}
+
+priv fn anth_result(state: AnthState) -> bloodpi.providers.openai.StreamResult {
+    bloodpi.providers.openai.StreamResult { events: state.events.clone(), message: state.message.clone() }
+}
+
+priv fn anth_append_error_event(mut state: AnthState) {
+    let event = empty_event(.Error)
+    event.reason = Option<bloodpi.providers.openai.StopReason>.Some(state.message.stop_reason)
+    event.error = Option<bloodpi.providers.openai.AssistantMessage>.Some(state.message.clone())
+    state.events.push(event.clone())
+}
+
+priv fn anth_fail(mut state: AnthState, message: str) -> bloodpi.providers.openai.StreamResult {
+    state.message.stop_reason = .Error
+    state.message.error_message = Option<str>.Some(message.clone())
+    anth_append_error_event(mut state)
+    anth_result(state)
+}
+
+pub fn anthropic_stream(model: bloodpi.providers.openai.Model, context: bloodpi.providers.openai.Context, options: bloodpi.providers.openai.Options) -> bloodpi.providers.openai.StreamResult needs { std.sys.Process } {
+    let state = anth_state_new(model)
+    match bloodpi.providers.openai.resolve_api_key_error(model, options) {
+        .Some(message) => return anth_fail(mut state, message),
+        .None => (),
+    }
+    let body = build_anthropic_request(model, context, options)
+    let body_text = bloodpi.core.json.stringify(body)
+    let headers = build_anthropic_headers(options)
+    let target = bloodpi.providers.openai.resolve_connect_target(model, options)
+
+    let tls_options = bloodpi.core.tls.Options.new(target.connect_host, target.connect_port, target.ca_file)
+    tls_options.server_name = target.server_name.clone()
+    tls_options.timeout_ms = target.timeout_ms
+    let conn = try {
+        bloodpi.core.tls.connect(tls_options)?
+    } catch {
+        bloodpi.core.tls.Error { kind, operation, detail } => {
+            return anth_fail(mut state, "Error connecting to provider: ${operation}: ${detail}")
+        },
+    }
+    let request = bloodpi.core.http.Request.new("POST", "${target.base_path}/v1/messages?beta=true", target.host_header)
+    for header in headers {
+        bloodpi.core.http.Request.header(mut request, header.name, header.value)
+    }
+    request.body = body_text
+    let exchange = try {
+        bloodpi.core.http.send_request(mut conn, request, target.timeout_ms)?
+    } catch {
+        bloodpi.core.http.Error { kind, operation, detail } => {
+            bloodpi.core.tls.close(move conn)
+            return anth_fail(mut state, "Error reading response: ${operation}: ${detail}")
+        },
+    }
+    let status = exchange.head.status
+    let buf = std.bytes.Bytes.new()
+    let body_state = exchange.state
+    if status < 200 || status >= 300 {
+        let read_fatal = Option<str>.None
+        loop {
+            let step = bloodpi.core.http.next_body(mut conn, mut body_state, target.timeout_ms, mut buf) catch {
+                bloodpi.core.http.Error { kind, operation, detail } => {
+                    read_fatal = Option<str>.Some("Error reading response: ${operation}: ${detail}")
+                    break
+                },
+            }
+            match step {
+                .End => break,
+                .Data(_) => (),
+            }
+        }
+        bloodpi.core.tls.close(move conn)
+        match read_fatal {
+            .Some(message) => return anth_fail(mut state, message),
+            .None => (),
+        }
+        let body_text_response = buf.into_str_lossy()
+        let trimmed_body = body_text_response.trim()
+        let error_text = if trimmed_body.len() == 0 {
+            "${status} status code (no body)"
+        } else {
+            "${status} ${trimmed_body}"
+        }
+        return anth_fail(mut state, error_text)
+    }
+
+    let start_event = empty_event(.Start)
+    start_event.partial = Option<bloodpi.providers.openai.AssistantMessage>.Some(state.message.clone())
+    state.events.push(start_event)
+
+    let parser = bloodpi.core.sse.Parser.new()
+    let sse_events: Vec<bloodpi.core.sse.Event> = []
+    let chunk = std.bytes.Bytes.new()
+    let processed: u64 = 0
+    let fatal = Option<str>.None
+    loop {
+        let step = bloodpi.core.http.next_body(mut conn, mut body_state, target.timeout_ms, mut chunk) catch {
+            bloodpi.core.http.Error { kind, operation, detail } => {
+                fatal = Option<str>.Some("Error reading response: ${operation}: ${detail}")
+                break
+            },
+        }
+        match step {
+            .End => break,
+            .Data(_) => {
+                let bytes = std.bytes.Bytes.view_range(chunk, 0, chunk.len())
+                let fed = try {
+                    Option<u64>.Some(bloodpi.core.sse.feed_bytes(mut parser, bytes, mut sse_events)?)
+                } catch {
+                    bloodpi.core.sse.Error { kind, detail } => {
+                        fatal = Option<str>.Some("Error reading response: ${detail}")
+                        Option<u64>.None
+                    },
+                }
+                std.bytes.Bytes.clear(mut chunk)
+                match fed {
+                    .None => break,
+                    .Some(_) => (),
+                }
+                while processed < sse_events.len() {
+                    let event = sse_events[processed].clone()
+                    processed += 1
+                    let event_name = event.event.clone()
+                    if event_name == "error" {
+                        fatal = Option<str>.Some(event.data.clone())
+                        break
+                    }
+                    match anth_process_event(mut state, model, event_name, event.data) {
+                        .Some(message) => {
+                            fatal = Option<str>.Some(message)
+                            break
+                        },
+                        .None => (),
+                    }
+                }
+                if fatal.is_some() {
+                    break
+                }
+            },
+        }
+    }
+    if fatal.is_none() {
+        let finished = try {
+            let _ignored = bloodpi.core.sse.finish(mut parser)?
+            Option<bool>.Some(true)
+        } catch {
+            bloodpi.core.sse.Error { kind, detail } => {
+                fatal = Option<str>.Some("Error reading response: ${detail}")
+                Option<bool>.None
+            },
+        }
+        match finished {
+            .None => (),
+            .Some(_) => (),
+        }
+    }
+    bloodpi.core.tls.close(move conn)
+    match fatal {
+        .Some(message) => return anth_fail(mut state, message),
+        .None => (),
+    }
+    if state.saw_start && !state.saw_end {
+        return anth_fail(mut state, "Anthropic stream ended before message_stop")
+    }
+    if state.message.stop_reason == .Pending {
+        return anth_fail(mut state, "Anthropic stream ended without a stop reason")
+    }
+    if state.message.stop_reason == .Error {
+        let error_text = match state.message.error_message {
+            .Some(existing) => existing.clone(),
+            .None => "An unknown error occurred",
+        }
+        state.message.stop_reason = .Error
+        state.message.error_message = Option<str>.Some(error_text)
+        anth_append_error_event(mut state)
+        return anth_result(state)
+    }
+    let done_event = empty_event(.Done)
+    done_event.reason = Option<bloodpi.providers.openai.StopReason>.Some(state.message.stop_reason)
+    done_event.message = Option<bloodpi.providers.openai.AssistantMessage>.Some(state.message.clone())
+    state.events.push(done_event)
+    anth_result(state)
+}
