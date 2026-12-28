@@ -1,0 +1,38 @@
+{
+  "pin": {
+    "file": "card.json",
+    "revision": "bloodpi-plan-v1",
+    "turn": "owner-agreement-1"
+  },
+  "picture": "bloodpi: 40 leaf tasks in 5 stages / 4 WAVE-EXIT gates: P0 oracle+contracts+golden corpus+judge+bench+scaffold -> P1 headless Blood core (HTTP/TLS/SSE PoC, sessions, providers, agent loop, tools, CLI/RPC, MVP-1) -> P2 TUI interactive (MVP-2) -> P3 unmodified Node extension host/packages/MCP/codemode (MVP-3) -> P4 extended providers/auth/edge/perf/cutover; PoCs: HTTP/TLS/SSE task 08, extension host task 25.",
+  "result": "Clean-room Blood 0.0.25 rewrite of the pi 1.12.0 core with an unmodified Node compatibility host for TS extensions/npm/MCP/codemode, byte-compatible CLI/RPC/sessions/settings, unmodified pi-kit, full frozen-oracle parity, honest performance gates and verified rollback.",
+  "changes": [
+    "New separate workspace bloodpi with TZ.md, TODO.md, 40 task files, 40 Gherkin scenario files, frozen contracts, oracle/judge/bench harness and ledger",
+    "Blood owns CLI/RPC, agent loop, sessions, compaction, tools, provider transports, config/resources and TUI; Node host owns unmodified extensions, npm packages, MCP and codemode over local authenticated RPC",
+    "Five ordered stages with blocking WAVE-EXIT gates, RETRO checkpoints and PoC-first risk retirement"
+  ],
+  "stays": [
+    "Reference pi 1.12.0 remains frozen, read-only oracle and rollback target",
+    "~/.pi session JSONL, RPC JSONL, settings/models, packages, skills, prompt templates, themes and keybindings remain compatible without migration",
+    "pi-kit and existing user extensions are loaded unmodified; no fork of the extension API contract",
+    "No 100x end-to-end claim: core-only and extension-mode performance budgets are measured separately on the same host"
+  ],
+  "poc": "PoC-1 task 08 Blood HTTP/TLS/SSE streaming to mock OpenAI-compatible provider; PoC-2 task 25 unmodified TS extension loaded through Node host over Blood RPC",
+  "mvp": "MVP-0 oracle/judge/bench/scaffold; MVP-1 headless bloodpi; MVP-2 interactive TUI; MVP-3 drop-in with unmodified pi-kit, MCP and codemode; final cutover after P4",
+  "risks": [
+    "Blood HTTP/TLS/SSE maturity is pre-alpha; retired first by task 08 and can fall back to keeping provider transport in the Node host without breaking compatibility",
+    "Extension API and custom TUI component surface is large; mitigated by running unmodified upstream TS packages in the Node host and comparing against the golden extension corpus",
+    "Reference pi changes quickly; mitigated by freezing 1.12.0 as oracle and treating version upgrades as post-cutover P1 work"
+  ],
+  "assumptions": [
+    "Workspace path is /home/anonymous/Projects/bloodpi; reference pi 1.12.0 is available via the installed Nix store path and Node 22 runtime",
+    "Goldens and provider wire fixtures are recorded once from the reference and kept read-only in the repository",
+    "Platform parity covers Linux gates first with macOS/Windows adapters in task 36 where reference supports them"
+  ],
+  "acceptance": [
+    "python3 scripts/todo.py validate exits 0 on the bloodpi workspace",
+    "All FR-01..FR-20 and NFR-01..NFR-12 are covered by leaf tasks and bad-first Gherkin scenarios",
+    "Each stage gate MVP-0..MVP-3 and final cutover passes against the frozen oracle, honest bench gate and rollback check",
+    "Two clean passes, independent review, mandatory retrospectives and final card/TZ/scenario audit complete before claiming done"
+  ]
+}
