@@ -1,0 +1,5 @@
+Package {
+    name: "bloodpi"
+    version: "0.1.0"
+    entry: "bloodpi.main"
+}

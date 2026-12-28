@@ -25,7 +25,7 @@ Triage: epic — 40 leaf tasks in five stages, cross-system compatibility contra
   Bad paths: Semantic mismatch hidden by over-normalization; Planted corrupted fixture passes (`TZ.md FR-01, FR-20; NFR-01, NFR-03, NFR-04, NFR-09, NFR-10`).
 - [x] 05 Implement the honest bench gate, baseline and planted-slow failure -- `tasks/05-bench-gate.md` -- G04 -> G05 -- `scenarios/05-bench-gate.feature`
   Bad paths: Reference and candidate run different workloads; Planted slow candidate exits 0 (`TZ.md FR-17, FR-20; NFR-03, NFR-04, NFR-08, NFR-09`).
-- [ ] 06 Create the Blood workspace scaffold, offline build system and WAVE-EXIT P0 -- `tasks/06-workspace-build-p0-exit.md` -- G05 -> G06 -- `scenarios/06-workspace-build-p0-exit.feature`
+- [x] 06 Create the Blood workspace scaffold, offline build system and WAVE-EXIT P0 -- `tasks/06-workspace-build-p0-exit.md` -- G05 -> G06 -- `scenarios/06-workspace-build-p0-exit.feature`
   Bad paths: Build needs network or writes outside workspace; Gate passes on a partial corpus (`TZ.md FR-01, FR-17, FR-20; NFR-02, NFR-08, NFR-09, NFR-10, NFR-12`).
 
 ## Stage P1 — Headless Blood core — HTTP/TLS/SSE PoC, sessions, config, providers, loop, tools, CLI/RPC (MVP-1, tasks 07–17)
