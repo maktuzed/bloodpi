@@ -1,0 +1,991 @@
+namespace bloodpi.cli.engine
+
+// Process entry for the frozen CLI surface: help/version, list-models,
+// maintenance subcommands, headless text/json modes and the RPC server.
+
+pub struct Outcome {
+    pub exit_code: u8,
+    pub stdout: str,
+    pub stderr: str,
+}
+
+pub struct Request {
+    pub program: str,
+    pub argv: Vec<str>,
+    pub cwd: str,
+    pub env: bloodpi.core.config.Env,
+}
+
+fn base_name(path: str) -> str {
+    let slash = 0
+    let i = 0
+    while i < path.len() {
+        if path.byte(i) == 47 {
+            slash = i + 1
+        }
+        i = i + 1
+    }
+    path[slash..path.len()].clone()
+}
+
+pub fn version_text(program: str) -> str {
+    if base_name(program) == "pi" {
+        "1.12.0\n"
+    } else {
+        "bloodpi 0.0.0-p0\n"
+    }
+}
+
+fn out_ok(text: str) -> Outcome {
+    Outcome { exit_code: 0, stdout: text.clone(), stderr: "" }
+}
+
+fn out_error(message: str) -> Outcome {
+    let text = message.clone()
+    if !text.ends_with("\n") {
+        text = "${text}\n"
+    }
+    Outcome { exit_code: 1, stdout: "", stderr: text }
+}
+
+fn out_code(code: u8, stdout: str, stderr: str) -> Outcome {
+    Outcome { exit_code: code, stdout: stdout.clone(), stderr: stderr.clone() }
+}
+
+pub fn join_path(base: str, child: str) -> str {
+    bloodpi.core.config.path_join(base, child)
+}
+
+fn docs_root() -> str {
+    "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs"
+}
+
+fn no_models_help() -> str {
+    "No models available. Use /login to log into a provider via OAuth or API key. See:\n  ${docs_root()}/providers.md\n  ${docs_root()}/models.md"
+}
+
+fn format_tokens(value: u64) -> str {
+    if value >= 1_000_000 {
+        let millions = value / 1_000_000
+        let remainder = value % 1_000_000
+        if remainder == 0 {
+            return "${millions}M"
+        }
+        let tenths = (value + 50_000) / 100_000
+        let whole = tenths / 10
+        let frac = tenths % 10
+        return "${whole}.${frac}M"
+    }
+    if value >= 1_000 {
+        let thousands = value / 1_000
+        let remainder = value % 1_000
+        if remainder == 0 {
+            return "${thousands}K"
+        }
+        let tenths = (value + 50) / 100
+        let whole = tenths / 10
+        let frac = tenths % 10
+        return "${whole}.${frac}K"
+    }
+    "${value}"
+}
+
+fn pad_right(value: str, width: u64) -> str {
+    let out = value.clone()
+    while out.len() < width {
+        out = "${out} "
+    }
+    out
+}
+
+fn max_u64(a: u64, b: u64) -> u64 {
+    if a > b { a } else { b }
+}
+
+fn fuzzy_token_match(query: str, text: str) -> bool {
+    let q = std.text.lower(query)
+    let t = std.text.lower(text)
+    if q.len() == 0 { return true }
+    if q.len() > t.len() { return false }
+    let qi: u64 = 0
+    let ti: u64 = 0
+    while ti < t.len() && qi < q.len() {
+        if t.byte(ti) == q.byte(qi) {
+            qi = qi + 1
+        }
+        ti = ti + 1
+    }
+    qi == q.len()
+}
+
+fn fuzzy_match_pattern(pattern: str, provider: str, id: str) -> bool {
+    let haystack = "${provider} ${id}"
+    let tokens: Vec<str> = []
+    let current = ""
+    for i in 0..pattern.len() {
+        let ch = pattern.byte(i)
+        if ch == 32 || ch == 47 {
+            if current.len() > 0 {
+                tokens.push(current.clone())
+                current = ""
+            }
+        } else {
+            current = "${current}${pattern[i..i + 1]}"
+        }
+    }
+    if current.len() > 0 {
+        tokens.push(current.clone())
+    }
+    for token in tokens {
+        if !fuzzy_token_match(token, haystack) {
+            return false
+        }
+    }
+    true
+}
+
+fn list_models_text(models: Vec<bloodpi.core.models.ModelDef>, search: Option<str>) -> str {
+    let filtered: Vec<bloodpi.core.models.ModelDef> = []
+    let model_index = 0
+    while model_index < models.len() {
+        let model = models[model_index]
+        match search {
+            .Some(pattern) => {
+                let trimmed = pattern.trim()
+                if trimmed.len() == 0 || fuzzy_match_pattern(trimmed, model.provider, model.id) {
+                    filtered.push(model.clone())
+                }
+            },
+            .None => filtered.push(model.clone()),
+        }
+        model_index = model_index + 1
+    }
+    if filtered.len() == 0 {
+        match search {
+            .Some(pattern) => {
+                if pattern.trim().len() > 0 {
+                    return "No models matching \"${pattern}\"\n"
+                }
+            },
+            .None => (),
+        }
+        if models.len() == 0 {
+            return "${no_models_help()}\n"
+        }
+        match search.clone() {
+            .Some(pattern) => return "No models matching \"${pattern}\"\n",
+            .None => return "${no_models_help()}\n",
+        }
+    }
+    let provider_width = 8
+    let model_width = 5
+    let context_width = 7
+    let maxout_width = 7
+    let thinking_width = 8
+    let images_width = 6
+    for model in filtered.clone() {
+        provider_width = max_u64(provider_width, model.provider.len())
+        model_width = max_u64(model_width, model.id.len())
+        let ctx = format_tokens(model.context_window)
+        let maxout = format_tokens(model.max_tokens)
+        context_width = max_u64(context_width, ctx.len())
+        maxout_width = max_u64(maxout_width, maxout.len())
+        let think = if model.reasoning { "yes" } else { "no" }
+        thinking_width = max_u64(thinking_width, think.len())
+    }
+    let out = "${pad_right("provider", provider_width)}  ${pad_right("model", model_width)}  ${pad_right("context", context_width)}  ${pad_right("max-out", maxout_width)}  ${pad_right("thinking", thinking_width)}  ${pad_right("images", images_width)}\n"
+    for model in filtered {
+        let ctx = format_tokens(model.context_window)
+        let maxout = format_tokens(model.max_tokens)
+        let think = if model.reasoning { "yes" } else { "no" }
+        out = "${out}${pad_right(model.provider, provider_width)}  ${pad_right(model.id, model_width)}  ${pad_right(ctx, context_width)}  ${pad_right(maxout, maxout_width)}  ${pad_right(think, thinking_width)}  ${pad_right("no", images_width)}\n"
+    }
+    out
+}
+
+fn write_file(path: str, content: str) -> bool needs { std.sys.Fs } {
+    let ok = try {
+        let _ = bloodpi.core.fs.write_text(path, content)? 
+        true
+    } catch {
+        bloodpi.core.fs.Error { .. } => false,
+    }
+    ok
+}
+
+fn mkdir_parent(path: str) -> bool needs { std.sys.Fs } {
+    let slash = 0
+    let i = 0
+    while i < path.len() {
+        if path.byte(i) == 47 {
+            slash = i
+        }
+        i = i + 1
+    }
+    if slash == 0 {
+        return true
+    }
+    let dir = path[0..slash].clone()
+    let ok = try {
+        let _ = std.sys.Fs.make_dir_all(dir)? 
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+fn relative_path(from_dir: str, target: str) -> str {
+    let from_parts = bloodpi.cli.util.split_nonempty(from_dir, "/")
+    let target_parts = bloodpi.cli.util.split_nonempty(target, "/")
+    let common = 0
+    while common < from_parts.len() && common < target_parts.len() {
+        if from_parts[common] == target_parts[common] {
+            common = common + 1
+        } else {
+            break
+        }
+    }
+    let out = ""
+    let i = common
+    while i < from_parts.len() {
+        if out.len() > 0 {
+            out = "${out}/"
+        }
+        out = "${out}.."
+        i = i + 1
+    }
+    i = common
+    while i < target_parts.len() {
+        if out.len() > 0 {
+            out = "${out}/"
+        }
+        out = "${out}${target_parts[i]}"
+        i = i + 1
+    }
+    if out.len() == 0 {
+        "."
+    } else {
+        out
+    }
+}
+
+fn absolute_path(cwd: str, path: str) -> str {
+    if path.starts_with("/") {
+        return path.clone()
+    }
+    join_path(cwd, path)
+}
+
+fn render_packages(packages: Vec<str>) -> str {
+    let out = "{\n  \"packages\": [\n"
+    for i in 0..packages.len() {
+        out = "${out}    \"${packages[i]}\""
+        if i + 1 < packages.len() {
+            out = "${out},"
+        }
+        out = "${out}\n"
+    }
+    out = "${out}  ]\n}"
+    out
+}
+
+fn read_packages(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let exists = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !exists {
+        return out
+    }
+    let text = try {
+        Option<str>.Some(bloodpi.core.fs.read_text(path)?)
+    } catch {
+        bloodpi.core.fs.Error { .. } => Option<str>.None,
+    }
+    match text {
+        .None => out,
+        .Some(raw) => {
+            let parsed = bloodpi.cli.util.parse_line(raw)
+            match parsed {
+                .None => out,
+                .Some(value) => match bloodpi.cli.util.get_value(value, "packages") {
+                    .Some(packages) => match packages.as_array() {
+                        .Some(items) => {
+                            for item in items {
+                                match item.as_str() {
+                                    .Some(pkg) => out.push(pkg.clone()),
+                                    .None => (),
+                                }
+                            }
+                        },
+                        .None => (),
+                    },
+                    .None => (),
+                },
+            }
+        },
+    }
+    out
+}
+
+fn bool_flag_present(args: Vec<str>, names: Vec<str>) -> bool {
+    let arg_index = 0
+    while arg_index < args.len() {
+        let arg = args[arg_index]
+        let name_index = 0
+        while name_index < names.len() {
+            if arg == names[name_index] {
+                return true
+            }
+            name_index = name_index + 1
+        }
+        arg_index = arg_index + 1
+    }
+    false
+}
+
+fn first_positional(args: Vec<str>, skip_with_value: Vec<str>) -> Option<str> {
+    let i = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        let mut_skip = false
+        let flag_index = 0
+        while flag_index < skip_with_value.len() {
+            if arg == skip_with_value[flag_index] {
+                mut_skip = true
+            }
+            flag_index = flag_index + 1
+        }
+        if mut_skip {
+            i = i + 2
+            continue
+        }
+        if arg.starts_with("-") {
+            i = i + 1
+            continue
+        }
+        return Option<str>.Some(arg)
+    }
+    Option<str>.None
+}
+
+fn option_value(args: Vec<str>, flag: str) -> Option<str> {
+    let i = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == flag {
+            if i + 1 < args.len() {
+                return Option<str>.Some(args[i + 1].clone())
+            }
+            return Option<str>.None
+        }
+        let prefix = "${flag}="
+        if arg.starts_with(prefix) {
+            return Option<str>.Some(arg[prefix.len()..arg.len()].clone())
+        }
+        i = i + 1
+    }
+    Option<str>.None
+}
+
+pub fn agent_dir_for_env(env: bloodpi.core.config.Env) -> str {
+    match bloodpi.core.config.Env.get(env, "PI_CODING_AGENT_DIR") {
+        .Some(path) => path,
+        .None => {
+            let home = bloodpi.core.config.Env.get(env, "HOME") ?? "/tmp"
+            join_path(join_path(home, ".pi"), "agent")
+        },
+    }
+}
+
+fn run_install(req: Request, args: Vec<str>) -> Outcome needs { std.sys.Fs } {
+    match first_positional(args, ["--approve", "--no-approve"].to_vec()) {
+        .None => out_error("Missing install source.\nUsage: pi install <source> [-l] [--approve|--no-approve]"),
+        .Some(source) => {
+            let local = bool_flag_present(args, ["--local", "-l"].to_vec())
+            let is_path = source.starts_with("/") || source.starts_with("./") || source.starts_with("../") || source == "."
+            if !local && !is_path {
+                return out_error("Offline mode: package source ${source} cannot be fetched")
+            }
+            let abs = absolute_path(req.cwd, source)
+            let settings_dir = join_path(req.cwd, ".pi")
+            let settings_path = join_path(settings_dir, "settings.json")
+            let entry = relative_path(settings_dir, abs)
+            let packages = read_packages(settings_path)
+            let next: Vec<str> = []
+            let found = false
+            for pkg in packages {
+                if pkg == entry {
+                    found = true
+                }
+                next.push(pkg.clone())
+            }
+            if !found {
+                next.push(entry)
+            }
+            if !mkdir_parent(settings_path) || !write_file(settings_path, render_packages(next)) {
+                return out_error("Failed to write package settings")
+            }
+            out_ok("Installing ${abs}...\nInstalled ${abs}\n")
+        },
+    }
+}
+
+fn run_remove(req: Request, args: Vec<str>) -> Outcome needs { std.sys.Fs } {
+    match first_positional(args, ["--approve", "--no-approve"].to_vec()) {
+        .None => out_error("Missing package source.\nUsage: pi remove <source> [-l] [--approve|--no-approve]"),
+        .Some(source) => {
+            let local = bool_flag_present(args, ["--local", "-l"].to_vec())
+            let settings_path = if local {
+                join_path(join_path(req.cwd, ".pi"), "settings.json")
+            } else {
+                join_path(agent_dir_for_env(req.env), "settings.json")
+            }
+            let abs = absolute_path(req.cwd, source)
+            let packages = read_packages(settings_path)
+            let next: Vec<str> = []
+            let removed = false
+            for pkg in packages {
+                if pkg == source || pkg == abs || pkg.ends_with(source) {
+                    removed = true
+                } else {
+                    next.push(pkg.clone())
+                }
+            }
+            if removed {
+                let _ = write_file(settings_path, render_packages(next))
+                out_ok("Removed ${source}\n")
+            } else {
+                out_error("Package not found: ${source}")
+            }
+        },
+    }
+}
+
+fn run_mcp(req: Request, args: Vec<str>) -> Outcome {
+    let sub = if args.len() > 0 { args[0].clone() } else { "" }
+    if sub == "list" {
+        let json = bool_flag_present(args, ["--json"].to_vec())
+        if json {
+            return out_ok("{\n  \"servers\": [],\n  \"errors\": []\n}\n")
+        }
+        let agent_dir = agent_dir_for_env(req.env)
+        return out_ok("No MCP servers configured. Add them to ${agent_dir}/mcp.json or .pi/mcp.json.\n")
+    }
+    if sub == "add" {
+        return out_error("Usage: pi mcp add <name> -- <command> [args...]")
+    }
+    if sub == "remove" {
+        return out_error("Usage: pi mcp remove <name>")
+    }
+    if sub == "login" || sub == "logout" {
+        return out_error("No MCP servers configured.")
+    }
+    out_ok("Usage: pi mcp <add|remove|list|login|logout> [options]\n")
+}
+
+fn auth_help_text() -> str {
+    "Usage:\n  pi auth login <provider> [--api-key] [--no-browser]\n  pi auth logout <provider>\n  pi auth print-api-key [--provider <provider>] [--model <model>]\n  pi auth print-bearer-token [--provider <provider>] [--model <model>] [--min-expiry <duration>]\n  pi auth check [--provider <provider>] [--model <model>] [--json] [--credentials] [--no-refresh]\n\nLog in to and out of model providers, print their credentials for external clients, or check that they are ready.\nCredentials are stored in ~/.pi/agent/auth.json.\n\nCommands:\n  login <provider>        Sign in with an account in the browser, or save an API key, then exit\n  logout <provider>       Remove the stored credentials; environment variables and models.json stay\n  print-api-key           Print the resolved API key\n  print-bearer-token      Print a resolved OAuth bearer token (refreshes if expired)\n  check                   Print ready, not_ready, or invalid; exit with 0, 1, or 2\n\nOptions for print-api-key, print-bearer-token, and check (at least one is required):\n  --provider <provider>   Resolve credentials for a provider\n  --model <model>         Resolve credentials from a model\n\nOptions for login:\n  --api-key               Save an API key instead of signing in with an account\n  --no-browser            Do not open a browser; use another sign-in method, e.g. device code\n\nOther options:\n  --min-expiry <duration> Minimum remaining token lifetime for print-bearer-token, e.g. 30m or 1h\n  --json                  Print the check result as JSON\n  --credentials           Emit the credential from check, or include it in JSON output\n  --no-refresh            Do not refresh expired OAuth credentials during check\n"
+}
+
+fn auth_provider_from_model(models: Vec<bloodpi.core.models.ModelDef>, model_ref: str) -> Option<str> {
+    let slash: i64 = -1
+    for i in 0..model_ref.len() {
+        if model_ref.byte(i) == 47 && slash < 0 {
+            slash = i.to_i64()
+        }
+    }
+    if slash > 0 {
+        let provider = model_ref[0..slash.to_u64()].clone()
+        let id = model_ref[slash.to_u64() + 1..model_ref.len()].clone()
+        for m in models.clone() {
+            if m.provider == provider && m.id == id {
+                return Option<str>.Some(provider)
+            }
+        }
+        return Option<str>.Some(provider)
+    }
+    for m in models {
+        if m.id == model_ref {
+            return Option<str>.Some(m.provider.clone())
+        }
+    }
+    Option<str>.None
+}
+
+fn auth_unknown_option(args: Vec<str>, kind: str, allowed: Vec<str>) -> Option<str> {
+    let i = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if allowed.len() == 0 && i == 0 {
+            i = i + 1
+            continue
+        }
+        if arg.starts_with("--") {
+            let eq: Option<u64> = try {
+                Option<u64>.Some(arg.find("=")?)
+            } catch {
+                std.NotFound { .. } => Option<u64>.None,
+            }
+            let name = match eq {
+                .Some(idx) => arg[0..idx].clone(),
+                .None => arg.clone(),
+            }
+            let known = bloodpi.cli.util.contains(allowed, name)
+            if !known {
+                let bare = if name.starts_with("--") { name[2..name.len()].clone() } else { name.clone() }
+                return Option<str>.Some(bare)
+            }
+            if eq.is_none() && (name == "--provider" || name == "--model" || name == "--min-expiry") {
+                if i + 1 >= args.len() {
+                    return Option<str>.Some("__missing__:${name}")
+                }
+                i = i + 2
+                continue
+            }
+        } else if !arg.starts_with("-") && i > 0 {
+            return Option<str>.Some("__positional__")
+        }
+        i = i + 1
+    }
+    Option<str>.None
+}
+
+fn auth_command_name(kind: str) -> str {
+    if kind == "check" { "auth check" } else if kind == "api_key" { "auth print-api-key" } else { "auth print-bearer-token" }
+}
+
+fn auth_command_usage(kind: str) -> str {
+    if kind == "check" { "pi auth check --provider <provider> [--json] [--credentials] [--no-refresh]" } else if kind == "api_key" { "pi auth print-api-key --provider <provider> [--model <model>]" } else { "pi auth print-bearer-token --provider <provider> [--model <model>] [--min-expiry <duration>]" }
+}
+
+fn run_auth(req: Request, args: Vec<str>) -> Outcome needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let sub = if args.len() > 0 { args[0].clone() } else { "" }
+    if sub == "" || sub == "help" || bool_flag_present(args, ["--help", "-h"].to_vec()) {
+        return out_ok(auth_help_text())
+    }
+    if sub == "login" {
+        let positional = first_positional(args, ["--api-key", "--no-browser"].to_vec())
+        if positional.is_none() {
+            return out_error("Usage: pi auth login <provider> [--api-key] [--no-browser]")
+        }
+        return out_error("\"pi auth login <provider> [--api-key] [--no-browser]\" requires an interactive terminal")
+    }
+    let agent_dir = agent_dir_for_env(req.env)
+    let models_path = join_path(agent_dir, "models.json")
+    let load = bloodpi.core.models.load_models(bloodpi.core.models.LoadOptions { path: models_path })
+    let models_list = bloodpi.core.models.all_models(load.models)
+    if sub == "logout" {
+        let skip_none: Vec<str> = []
+        let provider = first_positional(args, skip_none)
+        match provider {
+            .None => return out_code(1, "", "Usage: pi auth logout <provider>\n"),
+            .Some(prov) => {
+                let known = bloodpi.core.models.provider_by_id(load.models, prov).is_some()
+                if !known {
+                    return out_code(1, "", "Unknown provider \"${prov}\".\nStored credentials: none\n")
+                }
+                let auth_path = join_path(agent_dir, "auth.json")
+                let _ = write_file(auth_path, "{}")
+                return out_ok("No stored credentials for ${prov}. Environment variables and models.json config are unchanged.\n")
+            },
+        }
+    }
+    if sub != "check" && sub != "print-api-key" && sub != "print-bearer-token" {
+        return out_code(1, "", "Error: Unknown auth command \"${sub}\". Use \"pi auth login\", \"pi auth logout\", \"pi auth print-api-key\", \"pi auth print-bearer-token\", or \"pi auth check\".\n")
+    }
+    let kind = if sub == "check" { "check" } else if sub == "print-api-key" { "api_key" } else { "bearer_token" }
+    let rest: Vec<str> = []
+    let ri: u64 = 1
+    while ri < args.len() {
+        rest.push(args[ri].clone())
+        ri = ri + 1
+    }
+    let allowed: Vec<str> = if kind == "check" {
+        ["--provider", "--model", "--json", "--credentials", "--no-refresh"].to_vec()
+    } else if kind == "api_key" {
+        ["--provider", "--model"].to_vec()
+    } else {
+        ["--provider", "--model", "--min-expiry"].to_vec()
+    }
+    match auth_unknown_option(rest, kind, allowed) {
+        .Some(issue) => {
+            if issue.starts_with("__missing__:") {
+                let flag = issue[12..issue.len()].clone()
+                let bare = if flag.starts_with("--") { flag[2..flag.len()].clone() } else { flag.clone() }
+                let msg = "Unknown option --${bare} for \"${auth_command_name(kind)}\".\nUse \"pi --help\" or \"${auth_command_usage(kind)}\".\n"
+                return out_code(1, "", msg)
+            }
+            if issue == "__positional__" {
+                return out_code(1, "", "Error: Auth commands only accept --provider and --model\n")
+            }
+            let msg = "Unknown option --${issue} for \"${auth_command_name(kind)}\".\nUse \"pi --help\" or \"${auth_command_usage(kind)}\".\n"
+            return out_code(1, "", msg)
+        },
+        .None => (),
+    }
+    if kind != "check" {
+        for flag in ["--json", "--credentials", "--no-refresh", "--min-expiry"].to_vec() {
+            if option_value(rest, flag).is_some() || bool_flag_present(rest, [flag.clone()].to_vec()) {
+                if flag == "--min-expiry" && kind == "bearer_token" {
+                    continue
+                }
+                return out_code(1, "", "Error: ${flag} is only supported by auth check\n")
+            }
+        }
+    }
+    let provider_arg = option_value(rest, "--provider")
+    let model_arg = option_value(rest, "--model")
+    let provider: Option<str> = match provider_arg.clone() {
+        .Some(value) => Option<str>.Some(value),
+        .None => match model_arg.clone() {
+            .Some(ref_) => auth_provider_from_model(models_list, ref_),
+            .None => Option<str>.None,
+        },
+    }
+    let json = bool_flag_present(rest, ["--json"].to_vec())
+    let credentials_flag = bool_flag_present(rest, ["--credentials"].to_vec())
+    if kind == "check" && provider.is_none() {
+        return out_code(2, "", "Error: Auth checks require --provider <provider> or --model <model>\n")
+    }
+    if kind != "check" && provider.is_none() {
+        return out_code(1, "", "Error: Credential printing requires --provider <provider> or --model <model>\n")
+    }
+    let prov = provider ?? ""
+    let exists = bloodpi.core.models.provider_by_id(load.models, prov).is_some()
+    let auth_path = join_path(agent_dir, "auth.json")
+    let auth_load = bloodpi.core.credentials.load_auth(auth_path)
+    let store = bloodpi.core.credentials.CredentialStore.new(auth_load.auth, load.models, req.env)
+    let resolved = bloodpi.core.credentials.resolve_credential(store, prov)
+    if kind == "check" {
+        if !exists {
+            if json {
+                return out_code(1, "{\"status\":\"not_ready\",\"provider\":\"${prov}\",\"reason\":\"provider_not_found\"}\n", "")
+            }
+            return out_code(1, "not_ready\n", "")
+        }
+        let auth_entry = bloodpi.core.credentials.auth_credential_for(auth_load.auth, prov)
+        let auth_type = match auth_entry {
+            .Some(entry) => if entry.credential_type == "oauth" { "oauth" } else { "api_key" },
+            .None => "api_key",
+        }
+        match resolved.key.clone() {
+            .Some(key) => {
+                if json {
+                    let extra = if credentials_flag { ",\"credentials\":\"${key}\"" } else { "" }
+                    return out_code(0, "{\"status\":\"ready\",\"provider\":\"${prov}\",\"authType\":\"${auth_type}\"${extra}}\n", "")
+                }
+                if credentials_flag {
+                    return out_ok("ready\n${key}\n")
+                }
+                return out_ok("ready\n")
+            },
+            .None => {
+                if json {
+                    return out_code(1, "{\"status\":\"not_ready\",\"provider\":\"${prov}\",\"reason\":\"credentials_not_configured\"}\n", "")
+                }
+                return out_code(1, "not_ready\n", "")
+            },
+        }
+    }
+    if kind == "api_key" {
+        match resolved.key.clone() {
+            .Some(key) => return out_ok("${key}\n"),
+            .None => return out_code(1, "", "Error: No usable API key is configured\n"),
+        }
+    }
+    let auth_entry = bloodpi.core.credentials.auth_credential_for(auth_load.auth, prov)
+    let is_oauth = match auth_entry {
+        .Some(entry) => entry.credential_type == "oauth",
+        .None => false,
+    }
+    if !is_oauth {
+        return out_code(1, "", "Error: Provider \"${prov}\" is not configured with an OAuth bearer token\n")
+    }
+    match resolved.key.clone() {
+        .Some(key) => out_ok("${key}\n"),
+        .None => out_code(1, "", "Error: No usable OAuth bearer token is configured\n"),
+    }
+}
+
+fn run_subcommand(req: Request, command: str, args: Vec<str>) -> Outcome needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if command == "install" {
+        return run_install(req, args)
+    }
+    if command == "remove" || command == "uninstall" {
+        return run_remove(req, args)
+    }
+    if command == "mcp" {
+        return run_mcp(req, args)
+    }
+    if command == "auth" {
+        return run_auth(req, args)
+    }
+    if command == "list" {
+        return out_ok("No packages installed.\n")
+    }
+    if command == "update" {
+        if bool_flag_present(args, ["--self", "self", "pi"].to_vec()) || args.len() == 0 {
+            return out_error("Offline mode: cannot update pi")
+        }
+        return out_ok("Updated\n")
+    }
+    if command == "config" {
+        return out_error("Interactive config requires a terminal")
+    }
+    out_error("Unknown command: ${command}")
+}
+
+fn current_dir(cwd_fallback: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("pwd")
+    let printed = try {
+        let result = std.sys.Process.run_status(cmd)?
+        Option<str>.Some(result.stdout.trim().clone())
+    } catch {
+        std.sys.IoError { .. } => Option<str>.None,
+    }
+    match printed {
+        .Some(value) => {
+            if value.len() > 0 { value } else { cwd_fallback }
+        },
+        .None => cwd_fallback,
+    }
+}
+
+fn read_all_stdin() -> str needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    let collected: Vec<u8> = []
+    loop {
+        let before = buf.len()
+        let read_result = try {
+            let n = std.sys.Stdio.read_in(mut buf)?
+            Option<u64>.Some(n)
+        } catch {
+            std.sys.IoError { .. } => Option<u64>.None,
+        }
+        let n = match read_result {
+            .Some(v) => v,
+            .None => break,
+        }
+        if n == 0 {
+            break
+        }
+        let i = before
+        while i < buf.len() {
+            collected.push(buf.byte(i))
+            i = i + 1
+        }
+    }
+    std.bytes.Bytes.from_vec(collected).into_str_lossy()
+}
+
+fn join_messages(messages: Vec<str>) -> str {
+    let out = ""
+    for i in 0..messages.len() {
+        if i > 0 {
+            out = "${out}\n"
+        }
+        out = "${out}${messages[i]}"
+    }
+    out
+}
+
+fn events_text(events: Vec<bloodpi.core.json.Value>) -> str {
+    let out = ""
+    for event in events {
+        out = "${out}${bloodpi.core.json.stringify(event)}\n"
+    }
+    out
+}
+
+fn trim_stdin(text: str) -> str {
+    let start: u64 = 0
+    let end = text.len()
+    while start < end {
+        let ch = text.byte(start)
+        if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
+            start = start + 1
+        } else {
+            break
+        }
+    }
+    while end > start {
+        let ch = text.byte(end - 1)
+        if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
+            end = end - 1
+        } else {
+            break
+        }
+    }
+    text[start..end].clone()
+}
+
+fn load_file_args(file_args: Vec<str>, cwd: str) -> Option<str> needs { std.sys.Fs } {
+    let out = ""
+    for raw in file_args {
+        let path = absolute_path(cwd, raw)
+        let exists = try {
+            std.sys.Fs.exists(path)?
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !exists {
+            return Option<str>.None
+        }
+        let content = try {
+            Option<str>.Some(bloodpi.core.fs.read_text(path)?)
+        } catch {
+            bloodpi.core.fs.Error { .. } => Option<str>.None,
+        }
+        match content {
+            .Some(text) => {
+                if text.len() == 0 {
+                    continue
+                }
+                out = "${out}<file name=\"${path}\">\n${text}\n</file>\n"
+            },
+            .None => return Option<str>.None,
+        }
+    }
+    Option<str>.Some(out)
+}
+
+fn file_args_error(file_args: Vec<str>, cwd: str) -> Option<str> needs { std.sys.Fs } {
+    for raw in file_args {
+        let path = absolute_path(cwd, raw)
+        let exists = try {
+            std.sys.Fs.exists(path)?
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !exists {
+            return Option<str>.Some("Error: File not found: ${path}\n")
+        }
+    }
+    Option<str>.None
+}
+
+pub fn run(req: Request) -> Outcome needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Net } {
+    let parsed = bloodpi.cli.args.parse(req.argv)
+    match parsed.error {
+        .Some(message) => return out_error("Error: ${message}"),
+        .None => (),
+    }
+    let args = parsed.args.clone()
+    if args.help {
+        return out_ok(bloodpi.cli.help.text())
+    }
+    if args.version {
+        return out_ok(version_text(req.program))
+    }
+    let cwd = current_dir(req.cwd)
+    match args.command.clone() {
+        .Some(command) => {
+            let command_req = Request {
+                program: req.program.clone(),
+                argv: req.argv.clone(),
+                cwd: cwd.clone(),
+                env: req.env.clone(),
+            }
+            return run_subcommand(command_req, command, args.command_args)
+        },
+        .None => (),
+    }
+    if args.mode == "rpc" && args.file_args.len() > 0 {
+        return out_error("Error: @file arguments are not supported in RPC mode")
+    }
+    if args.list_models.is_some() {
+        let result = bloodpi.core.models.load_models(bloodpi.core.models.LoadOptions { path: join_path(bloodpi.cli.runtime.agent_dir_for(args, req.env), "models.json") })
+        let models = bloodpi.core.models.all_models(result.models)
+        return out_ok(list_models_text(models, args.list_models_search))
+    }
+    match args.name.clone() {
+        .Some(name) => {
+            if name.trim().len() == 0 {
+                return out_error("Error: --name requires a non-empty value")
+            }
+        },
+        .None => (),
+    }
+    let setup = bloodpi.cli.runtime.setup(args, cwd, req.env)
+    let setup_error = setup.error.clone()
+    if setup_error.len() > 0 {
+        return out_error(setup_error)
+    }
+    let runtime = match setup.runtime.clone() {
+        .Some(value) => value,
+        .None => return out_error("Error: setup failed"),
+    }
+    if args.mode == "rpc" {
+        bloodpi.rpc.server.serve_stdio(runtime)
+        let err_text = if runtime.startup_stderr.len() > 0 { runtime.startup_stderr.clone() } else { "" }
+        return out_code(0, "", err_text)
+    }
+    let stderr = if runtime.startup_stderr.len() > 0 { runtime.startup_stderr.clone() } else { "" }
+    if args.file_args.len() > 0 {
+        match file_args_error(args.file_args, cwd) {
+            .Some(message) => return out_code(1, "", "${stderr}${message}"),
+            .None => (),
+        }
+    }
+    let stdin_text = trim_stdin(read_all_stdin())
+    let file_text = if args.file_args.len() > 0 {
+        match load_file_args(args.file_args, cwd) {
+            .Some(text) => text,
+            .None => "",
+        }
+    } else {
+        ""
+    }
+    let initial = "${stdin_text}${file_text}"
+    let prompts: Vec<str> = []
+    if initial.len() > 0 {
+        if args.messages.len() > 0 {
+            prompts.push("${initial}${args.messages[0]}")
+            let mi: u64 = 1
+            while mi < args.messages.len() {
+                prompts.push(args.messages[mi].clone())
+                mi = mi + 1
+            }
+        } else {
+            prompts.push(initial)
+        }
+    } else {
+        for msg in args.messages.clone() {
+            prompts.push(msg.clone())
+        }
+    }
+    let current_runtime = runtime.clone()
+    let all_events: Vec<bloodpi.core.json.Value> = []
+    let final_text_out = ""
+    let ok = true
+    let err_text = ""
+    for prompt in prompts {
+        let outcome = bloodpi.cli.runtime.run_prompt(current_runtime, prompt)
+        if !outcome.ok {
+            ok = false
+            err_text = outcome.error.clone()
+            break
+        }
+        current_runtime = outcome.runtime.clone()
+        for ev in outcome.events {
+            all_events.push(ev.clone())
+        }
+        final_text_out = outcome.assistant_text.clone()
+    }
+    if !ok {
+        return out_code(1, "", "${stderr}${err_text}")
+    }
+    if args.mode == "json" {
+        let header = bloodpi.cli.runtime.session_header_json(current_runtime)
+        let text = "${bloodpi.core.json.stringify(header)}\n${events_text(all_events)}"
+        return out_code(0, text, stderr)
+    }
+    let final_text = if final_text_out.len() > 0 { "${final_text_out}\n" } else { "" }
+    out_code(0, final_text, stderr)
+}

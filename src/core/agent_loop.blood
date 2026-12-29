@@ -15,6 +15,7 @@ pub enum ToolBehavior {
     FixedText(str),
     ErrorText(str),
     AbortAfterText(str),
+    Builtin(str),
 }
 
 pub struct AgentTool {
@@ -38,6 +39,8 @@ pub struct AgentConfig {
     pub steering_poll: u64,
     pub follow_up: Vec<str>,
     pub follow_up_poll: u64,
+    pub system_message: Option<bloodpi.core.json.Value> = Option.None,
+    pub emit_system: bool = true,
 }
 
 @derive(Copy)
@@ -365,7 +368,7 @@ priv fn history_context(session: bloodpi.core.session.Session, config: AgentConf
 // Provider dispatch
 // ---------------------------------------------------------------------------
 
-priv fn invoke_provider(model: bloodpi.providers.openai.Model, context: bloodpi.providers.openai.Context, options: bloodpi.providers.openai.Options) -> bloodpi.providers.openai.StreamResult needs { std.sys.Process } {
+priv fn invoke_provider(model: bloodpi.providers.openai.Model, context: bloodpi.providers.openai.Context, options: bloodpi.providers.openai.Options) -> bloodpi.providers.openai.StreamResult needs { std.sys.Process, std.sys.Net } {
     if model.api == "openai-responses" {
         return bloodpi.providers.openai_responses.responses_stream(model, context, options)
     }
@@ -643,6 +646,19 @@ struct ToolOutcome {
     pub text: str,
     pub is_error: bool,
     pub trigger_abort: bool,
+    pub content: Vec<bloodpi.core.json.Value>,
+    pub details: Option<bloodpi.core.json.Value>,
+    pub structured: Option<bloodpi.core.json.Value>,
+    pub duration_ms: u64,
+}
+
+priv fn single_text_block(text: str) -> Vec<bloodpi.core.json.Value> {
+    let text_obj = bloodpi.core.json.Object.new()
+    put(mut text_obj, "type", jstr("text"))
+    put(mut text_obj, "text", jstr(text))
+    let items: Vec<bloodpi.core.json.Value> = []
+    items.push(jobj(text_obj))
+    items
 }
 
 priv fn find_tool(tools: Vec<AgentTool>, name: str) -> Option<AgentTool> {
@@ -654,22 +670,89 @@ priv fn find_tool(tools: Vec<AgentTool>, name: str) -> Option<AgentTool> {
     Option<AgentTool>.None
 }
 
-priv fn execute_tool(tool: AgentTool) -> ToolOutcome {
+priv fn execute_tool(tool: AgentTool, args: bloodpi.core.json.Value, cwd: str) -> ToolOutcome needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     match tool.behavior {
-        ToolBehavior.FixedText(text) => ToolOutcome { text: text.clone(), is_error: false, trigger_abort: false },
-        ToolBehavior.ErrorText(text) => ToolOutcome { text: text.clone(), is_error: true, trigger_abort: false },
-        ToolBehavior.AbortAfterText(text) => ToolOutcome { text: text.clone(), is_error: false, trigger_abort: true },
+        ToolBehavior.FixedText(text) => ToolOutcome {
+            text: text.clone(),
+            is_error: false,
+            trigger_abort: false,
+            content: single_text_block(text),
+            details: Option<bloodpi.core.json.Value>.Some(jobj(empty_object())),
+            structured: Option<bloodpi.core.json.Value>.None,
+            duration_ms: 0,
+        },
+        ToolBehavior.ErrorText(text) => ToolOutcome {
+            text: text.clone(),
+            is_error: true,
+            trigger_abort: false,
+            content: single_text_block(text),
+            details: Option<bloodpi.core.json.Value>.Some(jobj(empty_object())),
+            structured: Option<bloodpi.core.json.Value>.None,
+            duration_ms: 0,
+        },
+        ToolBehavior.AbortAfterText(text) => ToolOutcome {
+            text: text.clone(),
+            is_error: false,
+            trigger_abort: true,
+            content: single_text_block(text),
+            details: Option<bloodpi.core.json.Value>.Some(jobj(empty_object())),
+            structured: Option<bloodpi.core.json.Value>.None,
+            duration_ms: 0,
+        },
+        ToolBehavior.Builtin(name) => {
+            let started = std.perf.now_ns()
+            let result = bloodpi.tools.registry.execute(name, args, cwd)
+            let elapsed = (std.perf.now_ns() - started) / 1_000_000
+            let joined = ""
+            for i in 0..result.content.len() {
+                let block = result.content[i].clone()
+                if get_str(block, "type") == "text" {
+                    joined = "${joined}${get_str(block, "text")}"
+                }
+            }
+            ToolOutcome {
+                text: joined,
+                is_error: result.is_error,
+                trigger_abort: false,
+                content: result.content.clone(),
+                details: result.details.clone(),
+                structured: result.structured.clone(),
+                duration_ms: elapsed,
+            }
+        },
     }
 }
 
-priv fn tool_result_json(content_text: str, include_error: bool) -> bloodpi.core.json.Value {
-    let text_obj = bloodpi.core.json.Object.new()
-    put(mut text_obj, "type", jstr("text"))
-    put(mut text_obj, "text", jstr(content_text))
-    let items: Vec<bloodpi.core.json.Value> = []
-    items.push(jobj(text_obj))
+priv fn tool_result_value(content: Vec<bloodpi.core.json.Value>, details: Option<bloodpi.core.json.Value>, structured: Option<bloodpi.core.json.Value>, is_error: bool) -> bloodpi.core.json.Value {
     let result = bloodpi.core.json.Object.new()
-    put(mut result, "content", jarr(items))
+    put(mut result, "content", jarr(content))
+    let has_structured = match structured.clone() {
+        .Some(value) => match value {
+            bloodpi.core.json.Value.Null => false,
+            _ => true,
+        },
+        .None => false,
+    }
+    if has_structured {
+        match structured {
+            .Some(value) => put(mut result, "structuredContent", value),
+            .None => (),
+        }
+    } else {
+        match details {
+            .Some(value) => put(mut result, "details", value),
+            .None => (),
+        }
+    }
+    if is_error {
+        put(mut result, "isError", jbool(true))
+    }
+    jobj(result)
+}
+
+priv fn tool_result_json(content_text: str, include_error: bool) -> bloodpi.core.json.Value {
+    let result = bloodpi.core.json.Object.new()
+    put(mut result, "content", jarr(single_text_block(content_text)))
     put(mut result, "details", jobj(empty_object()))
     if include_error {
         put(mut result, "isError", jbool(true))
@@ -677,20 +760,23 @@ priv fn tool_result_json(content_text: str, include_error: bool) -> bloodpi.core
     jobj(result)
 }
 
-priv fn tool_result_message(tool_call_id: str, tool_name: str, content_text: str, is_error: bool) -> bloodpi.core.json.Value {
-    let text_obj = bloodpi.core.json.Object.new()
-    put(mut text_obj, "type", jstr("text"))
-    put(mut text_obj, "text", jstr(content_text))
-    let items: Vec<bloodpi.core.json.Value> = []
-    items.push(jobj(text_obj))
+priv fn tool_result_message_value(tool_call_id: str, tool_name: str, content: Vec<bloodpi.core.json.Value>, details: Option<bloodpi.core.json.Value>, is_error: bool, duration_ms: u64) -> bloodpi.core.json.Value {
     let obj = bloodpi.core.json.Object.new()
     put(mut obj, "role", jstr("toolResult"))
     put(mut obj, "toolCallId", jstr(tool_call_id))
     put(mut obj, "toolName", jstr(tool_name))
-    put(mut obj, "content", jarr(items))
-    put(mut obj, "details", jobj(empty_object()))
+    put(mut obj, "content", jarr(content))
+    match details {
+        .Some(value) => put(mut obj, "details", value),
+        .None => (),
+    }
     put(mut obj, "isError", jbool(is_error))
+    put(mut obj, "durationMs", jnum(duration_ms))
     jobj(obj)
+}
+
+priv fn tool_result_message(tool_call_id: str, tool_name: str, content_text: str, is_error: bool) -> bloodpi.core.json.Value {
+    tool_result_message_value(tool_call_id, tool_name, single_text_block(content_text), Option<bloodpi.core.json.Value>.Some(jobj(empty_object())), is_error, 0)
 }
 
 priv fn assistant_tool_calls(message: bloodpi.core.json.Value) -> Vec<bloodpi.core.json.Value> {
@@ -712,7 +798,7 @@ priv fn assistant_tool_calls(message: bloodpi.core.json.Value) -> Vec<bloodpi.co
 // Compaction execution
 // ---------------------------------------------------------------------------
 
-priv fn summarize_request(config: AgentConfig, prompt_text: str) -> bloodpi.core.json.Value needs { std.sys.Process } {
+priv fn summarize_request(config: AgentConfig, prompt_text: str) -> bloodpi.core.json.Value needs { std.sys.Process, std.sys.Net } {
     let parts: Vec<bloodpi.providers.openai.UserPart> = []
     parts.push(bloodpi.providers.openai.UserPart.Text(prompt_text.clone()))
     let messages: Vec<bloodpi.providers.openai.ConversationMessage> = []
@@ -788,7 +874,7 @@ priv fn fail_summary(reason: str, label: str) -> bloodpi.core.json.Value {
     jobj(err)
 }
 
-priv fn summary_call(config: AgentConfig, prompt_text: str, reason: str, label: str) -> bloodpi.core.json.Value needs { std.sys.Process } {
+priv fn summary_call(config: AgentConfig, prompt_text: str, reason: str, label: str) -> bloodpi.core.json.Value needs { std.sys.Process, std.sys.Net } {
     let message = summarize_request(config, prompt_text)
     let stop = get_str(message, "stopReason")
     if stop == "error" {
@@ -901,7 +987,7 @@ struct CompactionOutcome {
     pub trigger: Option<bloodpi.core.json.Value>,
 }
 
-priv fn execute_compaction(mut session: bloodpi.core.session.Session, config: AgentConfig, mut events: Vec<bloodpi.core.json.Value>, reason: str, will_retry: bool, turn_number: u64) -> CompactionOutcome needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bloodpi.core.session.Error } {
+priv fn execute_compaction(mut session: bloodpi.core.session.Session, config: AgentConfig, mut events: Vec<bloodpi.core.json.Value>, reason: str, will_retry: bool, turn_number: u64) -> CompactionOutcome needs { std.sys.Process, std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bloodpi.core.session.Error } {
     let branch = bloodpi.core.session.Session.branch(session, Option<str>.None)
     let preparation_opt = bloodpi.core.compaction.prepare_compaction(branch, config.compaction)
     let preparation = match preparation_opt {
@@ -1062,7 +1148,7 @@ priv fn queued_messages(messages: Vec<str>) -> Vec<bloodpi.core.json.Value> {
     out
 }
 
-priv fn run_assistant_turn(mut session: bloodpi.core.session.Session, config: AgentConfig, mut events: Vec<bloodpi.core.json.Value>, retry_active: Option<u64>, aborted: bool) -> bloodpi.core.json.Value needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bloodpi.core.session.Error } {
+priv fn run_assistant_turn(mut session: bloodpi.core.session.Session, config: AgentConfig, mut events: Vec<bloodpi.core.json.Value>, retry_active: Option<u64>, aborted: bool) -> bloodpi.core.json.Value needs { std.sys.Process, std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bloodpi.core.session.Error } {
     if aborted {
         let message = aborted_assistant(config)
         emit_messages(mut events, message)
@@ -1095,6 +1181,7 @@ priv fn emit_tool_call_result(mut session: bloodpi.core.session.Session, mut eve
     put(mut end_event, "toolName", jstr(tool_name))
     put(mut end_event, "result", result_json)
     put(mut end_event, "isError", jbool(is_error))
+    put(mut end_event, "durationMs", jnum(0))
     events.push(jobj(end_event))
     let message = tool_result_message(tool_call_id, tool_name, content_text, is_error)
     emit_messages(mut events, message)
@@ -1102,7 +1189,22 @@ priv fn emit_tool_call_result(mut session: bloodpi.core.session.Session, mut eve
     let _entry = bloodpi.core.session.append_message(mut session, message)?
 }
 
-priv fn run_pass(mut session: bloodpi.core.session.Session, config: AgentConfig, mut events: Vec<bloodpi.core.json.Value>, include_initial: bool, retry_active: Option<u64>) -> PassResult needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bloodpi.core.session.Error } {
+priv fn emit_builtin_tool_result(mut session: bloodpi.core.session.Session, mut events: Vec<bloodpi.core.json.Value>, mut pass_messages: Vec<bloodpi.core.json.Value>, tool_call_id: str, tool_name: str, outcome: ToolOutcome) -> () needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bloodpi.core.session.Error } {
+    let result_json = tool_result_value(outcome.content, outcome.details, outcome.structured, outcome.is_error)
+    let end_event = event_value("tool_execution_end")
+    put(mut end_event, "toolCallId", jstr(tool_call_id))
+    put(mut end_event, "toolName", jstr(tool_name))
+    put(mut end_event, "result", result_json)
+    put(mut end_event, "isError", jbool(outcome.is_error))
+    put(mut end_event, "durationMs", jnum(outcome.duration_ms))
+    events.push(jobj(end_event))
+    let message = tool_result_message_value(tool_call_id, tool_name, outcome.content, outcome.details, outcome.is_error, outcome.duration_ms)
+    emit_messages(mut events, message)
+    pass_messages.push(message.clone())
+    let _entry = bloodpi.core.session.append_message(mut session, message)?
+}
+
+priv fn run_pass(mut session: bloodpi.core.session.Session, config: AgentConfig, mut events: Vec<bloodpi.core.json.Value>, include_initial: bool, retry_active: Option<u64>, cwd: str) -> PassResult needs { std.sys.Process, std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env } fails { bloodpi.core.session.Error } {
     let pass_messages: Vec<bloodpi.core.json.Value> = []
     let usage = UsageTotals { input: 0, output: 0, cache_read: 0, cache_write: 0, total_tokens: 0, reasoning: 0 }
     let agent_start = event_value("agent_start")
@@ -1110,8 +1212,12 @@ priv fn run_pass(mut session: bloodpi.core.session.Session, config: AgentConfig,
     let turn_start = event_value("turn_start")
     events.push(jobj(turn_start))
     if include_initial {
-        if config.tools.len() > 0 {
-            let sys = system_tool_declaration(config.tools)
+        let should_emit_system = config.emit_system && (config.tools.len() > 0 || config.system_message.is_some())
+        if should_emit_system {
+            let sys = match config.system_message.clone() {
+                .Some(message) => message,
+                .None => system_tool_declaration(config.tools),
+            }
             emit_messages(mut events, sys)
             pass_messages.push(sys.clone())
             let _entry = bloodpi.core.session.append_message(mut session, sys)?
@@ -1179,6 +1285,7 @@ priv fn run_pass(mut session: bloodpi.core.session.Session, config: AgentConfig,
                 put(mut end_event, "toolName", jstr(name))
                 put(mut end_event, "result", result_json)
                 put(mut end_event, "isError", jbool(true))
+                put(mut end_event, "durationMs", jnum(0))
                 events.push(jobj(end_event))
                 let result_message = tool_result_message(id, name, text, true)
                 emit_messages(mut events, result_message)
@@ -1209,9 +1316,30 @@ priv fn run_pass(mut session: bloodpi.core.session.Session, config: AgentConfig,
                             tool_results.push(tool_result_message(id, name, text, true))
                         },
                         .Some(tool) => {
-                            let outcome = execute_tool(tool)
-                            emit_tool_call_result(mut session, mut events, mut pass_messages, id, name, outcome.text, outcome.is_error, outcome.is_error)?
-                            tool_results.push(tool_result_message(id, name, outcome.text, outcome.is_error))
+                            if name.clone() == "bash" {
+                                let update = event_value("tool_execution_update")
+                                put(mut update, "toolCallId", jstr(id))
+                                put(mut update, "toolName", jstr(name))
+                                put(mut update, "args", args)
+                                let partial = bloodpi.core.json.Object.new()
+                                put(mut partial, "content", jarr([]))
+                                put(mut update, "partialResult", jobj(partial))
+                                events.push(jobj(update))
+                            }
+                            let outcome = execute_tool(tool, args, cwd)
+                            if name.clone() == "bash" {
+                                let update = event_value("tool_execution_update")
+                                put(mut update, "toolCallId", jstr(id))
+                                put(mut update, "toolName", jstr(name))
+                                put(mut update, "args", args)
+                                let partial = bloodpi.core.json.Object.new()
+                                put(mut partial, "content", jarr(outcome.content))
+                                put(mut partial, "details", jobj(empty_object()))
+                                put(mut update, "partialResult", jobj(partial))
+                                events.push(jobj(update))
+                            }
+                            emit_builtin_tool_result(mut session, mut events, mut pass_messages, id, name, outcome)?
+                            tool_results.push(tool_result_message_value(id, name, outcome.content, outcome.details, outcome.is_error, outcome.duration_ms))
                             if outcome.trigger_abort {
                                 aborted = true
                             }
@@ -1288,7 +1416,11 @@ priv fn append_context_edit_event(mut session: bloodpi.core.session.Session, mut
     events.push(jobj(event))
 }
 
-pub fn run_agent(mut session: bloodpi.core.session.Session, config: AgentConfig) -> AgentRunResult needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bloodpi.core.session.Error } {
+pub fn run_agent(mut session: bloodpi.core.session.Session, config: AgentConfig) -> AgentRunResult needs { std.sys.Process, std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env } fails { bloodpi.core.session.Error } {
+    run_agent_in("", mut session, config)?
+}
+
+pub fn run_agent_in(cwd: str, mut session: bloodpi.core.session.Session, config: AgentConfig) -> AgentRunResult needs { std.sys.Process, std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env } fails { bloodpi.core.session.Error } {
     let events: Vec<bloodpi.core.json.Value> = []
     let all_messages: Vec<bloodpi.core.json.Value> = []
     let triggers: Vec<bloodpi.core.json.Value> = []
@@ -1303,7 +1435,7 @@ pub fn run_agent(mut session: bloodpi.core.session.Session, config: AgentConfig)
     let turn_number: u64 = 0
     while !stop {
         turn_number = turn_number + 1
-        let pass = run_pass(mut session, config, mut events, include_initial, retry_active)?
+        let pass = run_pass(mut session, config, mut events, include_initial, retry_active, cwd)?
         include_initial = false
         for i in 0..pass.messages.len() {
             all_messages.push(pass.messages[i].clone())

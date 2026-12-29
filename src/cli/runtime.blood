@@ -1,0 +1,1459 @@
+namespace bloodpi.cli.runtime
+
+// Shared CLI/RPC runtime state: config and model resolution, provider options,
+// session opening, system message setup, and headless prompt execution.
+
+pub struct Runtime {
+    pub cwd: str,
+    pub env: bloodpi.core.config.Env,
+    pub agent_dir: str,
+    pub session_dir: str,
+    pub args: bloodpi.cli.args.CliArgs,
+    pub settings: bloodpi.core.config.Settings,
+    pub models_file: bloodpi.core.models.ModelsFile,
+    pub model: bloodpi.core.models.ModelDef,
+    pub provider: bloodpi.core.models.ProviderConfig,
+    pub api_key: str,
+    pub thinking_level: str,
+    pub session: bloodpi.core.session.Session,
+    pub persistent_session: bool,
+    pub session_file: str,
+    pub session_name: Option<str>,
+    pub system_added: bool,
+    pub startup_stderr: str,
+    pub auto_compaction: bool,
+    pub auto_retry: bool,
+    pub steering_mode: str,
+    pub follow_up_mode: str,
+}
+
+pub struct SetupResult {
+    pub ok: bool,
+    pub error: str,
+    pub runtime: Option<Runtime>,
+}
+
+pub struct PromptOutcome {
+    pub ok: bool,
+    pub error: str,
+    pub assistant_text: str,
+    pub events: Vec<bloodpi.core.json.Value>,
+    pub runtime: Runtime,
+}
+
+pub fn env_get(env: bloodpi.core.config.Env, key: str) -> Option<str> {
+    bloodpi.core.config.Env.get(env, key)
+}
+
+pub fn model_json(model: bloodpi.core.models.ModelDef) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "id", bloodpi.cli.util.jstr(model.id))
+    bloodpi.cli.util.put(mut obj, "name", bloodpi.cli.util.jstr(model.name))
+    bloodpi.cli.util.put(mut obj, "provider", bloodpi.cli.util.jstr(model.provider))
+    bloodpi.cli.util.put(mut obj, "baseUrl", bloodpi.cli.util.jstr(model.base_url))
+    let inputs: Vec<bloodpi.core.json.Value> = []
+    inputs.push(bloodpi.cli.util.jstr("text"))
+    bloodpi.cli.util.put(mut obj, "input", bloodpi.cli.util.jarr(inputs))
+    let cost = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut cost, "input", bloodpi.cli.util.jnum(0))
+    bloodpi.cli.util.put(mut cost, "output", bloodpi.cli.util.jnum(0))
+    bloodpi.cli.util.put(mut cost, "cacheRead", bloodpi.cli.util.jnum(0))
+    bloodpi.cli.util.put(mut cost, "cacheWrite", bloodpi.cli.util.jnum(0))
+    bloodpi.cli.util.put(mut obj, "cost", bloodpi.cli.util.jobj(cost))
+    bloodpi.cli.util.put(mut obj, "api", bloodpi.cli.util.jstr(model.api))
+    bloodpi.cli.util.put(mut obj, "reasoning", bloodpi.cli.util.jbool(model.reasoning))
+    bloodpi.cli.util.put(mut obj, "contextWindow", bloodpi.cli.util.jnum(model.context_window))
+    bloodpi.cli.util.put(mut obj, "maxTokens", bloodpi.cli.util.jnum(model.max_tokens))
+    bloodpi.cli.util.jobj(obj)
+}
+
+pub fn provider_secret_env(provider: str) -> str {
+    let names = bloodpi.core.credentials.provider_env_vars(provider)
+    if names.len() > 0 {
+        return names[names.len() - 1].clone()
+    }
+    ""
+}
+
+fn path_join(base: str, child: str) -> str {
+    bloodpi.core.config.path_join(base, child)
+}
+
+fn port_from_url(url: str, marker: str) -> u64 {
+    let start = url.len()
+    if url.starts_with(marker) {
+        start = marker.len()
+    }
+    if start >= url.len() {
+        return 0
+    }
+    let end = start
+    while end < url.len() && url.byte(end) != 47 {
+        end = end + 1
+    }
+    if end <= start {
+        return 0
+    }
+    let raw = url[start..end].clone()
+    try {
+        raw.parse_u64()?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+fn local_transport(model: bloodpi.core.models.ModelDef, env: bloodpi.core.config.Env) -> Option<bloodpi.providers.openai.TransportOverride> {
+    let ca = match env_get(env, "SSL_CERT_FILE") {
+        .Some(value) => value,
+        .None => match env_get(env, "NODE_EXTRA_CA_CERTS") {
+            .Some(value) => value,
+            .None => "",
+        },
+    }
+    if ca.len() == 0 {
+        return Option<bloodpi.providers.openai.TransportOverride>.None
+    }
+    let mut_port: u64 = 0
+    if model.base_url.starts_with("https://localhost:") {
+        mut_port = port_from_url(model.base_url, "https://localhost:")
+    } else if model.base_url.starts_with("https://127.0.0.1:") {
+        mut_port = port_from_url(model.base_url, "https://127.0.0.1:")
+    }
+    if mut_port == 0 || mut_port > 65535 {
+        return Option<bloodpi.providers.openai.TransportOverride>.None
+    }
+    Option<bloodpi.providers.openai.TransportOverride>.Some(bloodpi.providers.openai.TransportOverride {
+        connect_host: "127.0.0.1",
+        connect_port: mut_port.to_u16(),
+        server_name: "localhost",
+        ca_file: ca,
+        timeout_ms: 15000,
+    })
+}
+
+pub fn agent_dir_for(args: bloodpi.cli.args.CliArgs, env: bloodpi.core.config.Env) -> str {
+    match args.agent_dir.clone() {
+        .Some(path) => path,
+        .None => match env_get(env, "PI_CODING_AGENT_DIR") {
+            .Some(path) => path,
+            .None => {
+                let home = env_get(env, "HOME") ?? "/tmp"
+                path_join(path_join(home, ".pi"), "agent")
+            },
+        },
+    }
+}
+
+pub fn session_dir_for(args: bloodpi.cli.args.CliArgs, env: bloodpi.core.config.Env, settings: bloodpi.core.config.Settings, agent_dir: str) -> str {
+    match args.session_dir.clone() {
+        .Some(path) => path,
+        .None => match env_get(env, "PI_CODING_AGENT_SESSION_DIR") {
+            .Some(path) => path,
+            .None => match bloodpi.core.config.session_dir(settings) {
+                .Some(path) => path,
+                .None => path_join(agent_dir, "sessions"),
+            },
+        },
+    }
+}
+
+fn first_model_of(models_file: bloodpi.core.models.ModelsFile, provider: str) -> Option<bloodpi.core.models.ModelDef> {
+    let items = bloodpi.core.models.provider_models(models_file, provider)
+    if items.len() > 0 {
+        return Option<bloodpi.core.models.ModelDef>.Some(items[0].clone())
+    }
+    Option<bloodpi.core.models.ModelDef>.None
+}
+
+fn find_model_by_id(models: Vec<bloodpi.core.models.ModelDef>, id: str) -> Option<bloodpi.core.models.ModelDef> {
+    for model in models {
+        if model.id == id {
+            return Option<bloodpi.core.models.ModelDef>.Some(model.clone())
+        }
+    }
+    Option<bloodpi.core.models.ModelDef>.None
+}
+
+struct ModelResolution {
+    pub ok: bool,
+    pub error: str,
+    pub warning: str,
+    pub model: Option<bloodpi.core.models.ModelDef>,
+    pub provider: Option<bloodpi.core.models.ProviderConfig>,
+}
+
+fn missing_model_error(args: bloodpi.cli.args.CliArgs, lines: Vec<str>) -> ModelResolution {
+    let out_lines: Vec<str> = []
+    for line in lines {
+        out_lines.push(line.clone())
+    }
+    if args.api_key.is_some() {
+        out_lines.push("Error: --api-key requires a model to be specified via --model, --provider/--model, or --models")
+    }
+    let joined = if out_lines.len() == 0 {
+        ""
+    } else {
+        let mut_text = ""
+        for line in out_lines {
+            mut_text = "${mut_text}${line}\n"
+        }
+        mut_text
+    }
+    ModelResolution { ok: false, error: joined, warning: "", model: Option<bloodpi.core.models.ModelDef>.None, provider: Option<bloodpi.core.models.ProviderConfig>.None }
+}
+
+fn resolve_model(args: bloodpi.cli.args.CliArgs, settings: bloodpi.core.config.Settings, models_file: bloodpi.core.models.ModelsFile) -> ModelResolution {
+    let all = bloodpi.core.models.all_models(models_file)
+    match args.provider.clone() {
+        .Some(provider_id) => {
+            match bloodpi.core.models.provider_by_id(models_file, provider_id) {
+                .None => {
+                    let lines: Vec<str> = []
+                    lines.push("Error: Unknown provider \"${provider_id}\". Use --list-models to see available providers/models.")
+                    return missing_model_error(args, lines)
+                },
+                .Some(cfg) => {
+                    match args.model.clone() {
+                        .Some(raw_model_id) => {
+                            let prefix = "${provider_id}/"
+                            let model_id = if raw_model_id.starts_with(prefix) { raw_model_id[prefix.len()..raw_model_id.len()].clone() } else { raw_model_id.clone() }
+                            match bloodpi.core.models.model_by_id(models_file, provider_id, model_id) {
+                                .Some(found) => ModelResolution { ok: true, error: "", warning: "", model: Option<bloodpi.core.models.ModelDef>.Some(found.clone()), provider: Option<bloodpi.core.models.ProviderConfig>.Some(cfg.clone()) },
+                                .None => {
+                                    let custom = bloodpi.core.models.ModelDef {
+                                        id: model_id.clone(),
+                                        name: model_id.clone(),
+                                        provider: provider_id.clone(),
+                                        api: cfg.api.clone(),
+                                        base_url: cfg.base_url.clone(),
+                                        reasoning: false,
+                                        context_window: 128000,
+                                        max_tokens: 16384,
+                                    }
+                                    let warning = "Warning: Model \"${model_id}\" not found for provider \"${provider_id}\". Using custom model id.\n"
+                                    ModelResolution { ok: true, error: "", warning: warning, model: Option<bloodpi.core.models.ModelDef>.Some(custom), provider: Option<bloodpi.core.models.ProviderConfig>.Some(cfg.clone()) }
+                                },
+                            }
+                        },
+                        .None => match first_model_of(models_file, provider_id) {
+                            .Some(found) => ModelResolution { ok: true, error: "", warning: "", model: Option<bloodpi.core.models.ModelDef>.Some(found.clone()), provider: Option<bloodpi.core.models.ProviderConfig>.Some(cfg.clone()) },
+                            .None => {
+                                let lines: Vec<str> = []
+                                lines.push("Error: Model not found for provider \"${provider_id}\". Use --list-models to see available models.")
+                                missing_model_error(args, lines)
+                            },
+                        },
+                    }
+                },
+            }
+        },
+        .None => match args.model.clone() {
+            .Some(model_id) => {
+                let found = match bloodpi.core.models.find_exact_model(all, model_id) {
+                    .Some(model) => Option<bloodpi.core.models.ModelDef>.Some(model.clone()),
+                    .None => find_model_by_id(all, model_id),
+                }
+                match found {
+                    .Some(model) => {
+                        let provider = match bloodpi.core.models.provider_by_id(models_file, model.provider) {
+                            .Some(cfg) => Option<bloodpi.core.models.ProviderConfig>.Some(cfg.clone()),
+                            .None => Option<bloodpi.core.models.ProviderConfig>.None,
+                        }
+                        ModelResolution { ok: true, error: "", warning: "", model: Option<bloodpi.core.models.ModelDef>.Some(model.clone()), provider: provider }
+                    },
+                    .None => {
+                        let slash: i64 = -1
+                        for si in 0..model_id.len() {
+                            if model_id.byte(si) == 47 && slash < 0 {
+                                slash = si.to_i64()
+                            }
+                        }
+                        if slash > 0 {
+                            let prefix = model_id[0..slash.to_u64()].clone()
+                            let rest = model_id[slash.to_u64() + 1..model_id.len()].clone()
+                            match bloodpi.core.models.provider_by_id(models_file, prefix) {
+                                .Some(cfg) => {
+                                    let custom = bloodpi.core.models.ModelDef {
+                                        id: rest.clone(),
+                                        name: rest.clone(),
+                                        provider: prefix.clone(),
+                                        api: cfg.api.clone(),
+                                        base_url: cfg.base_url.clone(),
+                                        reasoning: false,
+                                        context_window: 128000,
+                                        max_tokens: 16384,
+                                    }
+                                    let warning = "Warning: Model \"${rest}\" not found for provider \"${prefix}\". Using custom model id.\n"
+                                    ModelResolution { ok: true, error: "", warning: warning, model: Option<bloodpi.core.models.ModelDef>.Some(custom), provider: Option<bloodpi.core.models.ProviderConfig>.Some(cfg) }
+                                },
+                                .None => {
+                                    let lines: Vec<str> = []
+                                    lines.push("Error: Model \"${model_id}\" not found. Use --list-models to see available models.")
+                                    missing_model_error(args, lines)
+                                },
+                            }
+                        } else {
+                            let lines: Vec<str> = []
+                            lines.push("Error: Model \"${model_id}\" not found. Use --list-models to see available models.")
+                            missing_model_error(args, lines)
+                        }
+                    },
+                }
+            },
+            .None => match bloodpi.core.models.default_model(settings, all) {
+                .Some(model) => {
+                    let provider = match bloodpi.core.models.provider_by_id(models_file, model.provider) {
+                        .Some(cfg) => Option<bloodpi.core.models.ProviderConfig>.Some(cfg.clone()),
+                        .None => Option<bloodpi.core.models.ProviderConfig>.None,
+                    }
+                    ModelResolution { ok: true, error: "", warning: "", model: Option<bloodpi.core.models.ModelDef>.Some(model.clone()), provider: provider }
+                },
+                .None => {
+                    if all.len() > 0 {
+                        let model = all[0].clone()
+                        let provider = match bloodpi.core.models.provider_by_id(models_file, model.provider) {
+                            .Some(cfg) => Option<bloodpi.core.models.ProviderConfig>.Some(cfg.clone()),
+                            .None => Option<bloodpi.core.models.ProviderConfig>.None,
+                        }
+                        ModelResolution { ok: true, error: "", warning: "", model: Option<bloodpi.core.models.ModelDef>.Some(model.clone()), provider: provider }
+                    } else {
+                        let lines: Vec<str> = []
+                        if args.model.is_none() && args.provider.is_none() {
+                            lines.push("Warning: No models available. Use /login to log into a provider via OAuth or API key.")
+                        }
+                        missing_model_error(args, lines)
+                    }
+                },
+            },
+        },
+    }
+}
+
+fn select_thinking(args: bloodpi.cli.args.CliArgs, settings: bloodpi.core.config.Settings, model: bloodpi.core.models.ModelDef) -> (str, str) {
+    let warning = ""
+    let explicit = args.thinking
+    match explicit.clone() {
+        .Some(level) => {
+            if !bloodpi.core.models.valid_thinking_level(level) {
+                warning = "Warning: Invalid thinking level \"${level}\". Valid values: off, minimal, low, medium, high, xhigh, max\n"
+            }
+        },
+        .None => (),
+    }
+    if !model.reasoning {
+        return ("off", warning)
+    }
+    let chosen = bloodpi.core.models.thinking_for_model(settings, model, explicit)
+    (chosen, warning)
+}
+
+fn same_session_id_in_dir(dir: str, needle: str) -> Option<str> needs { std.sys.Fs } {
+    let found: Option<str> = Option<str>.None
+    let files = try {
+        bloodpi.core.fs.list_dir(dir)?
+    } catch {
+        bloodpi.core.fs.Error { .. } => return Option<str>.None,
+    }
+    for name in files {
+        if !name.ends_with(".jsonl") {
+            continue
+        }
+        if name.contains(needle) {
+            let path = path_join(dir, name)
+            if found.is_none() {
+                found = Option<str>.Some(path)
+            }
+        }
+    }
+    found
+}
+
+fn resolve_session_path(args: bloodpi.cli.args.CliArgs, session_dir: str) -> Option<str> needs { std.sys.Fs } {
+    match args.session.clone() {
+        .Some(value) => {
+            if value.contains("/") {
+                return Option<str>.Some(value)
+            }
+            let joined = path_join(session_dir, value)
+            if std.sys.Fs.exists(joined) catch { std.sys.IoError { .. } => false } {
+                return Option<str>.Some(joined)
+            }
+            same_session_id_in_dir(session_dir, value)
+        },
+        .None => Option<str>.None,
+    }
+}
+
+fn is_level(text: str) -> bool {
+    text == "off" || text == "minimal" || text == "low" || text == "medium" || text == "high" || text == "xhigh" || text == "max"
+}
+
+fn normalized_args(input: bloodpi.cli.args.CliArgs) -> bloodpi.cli.args.CliArgs {
+    let out = input.clone()
+    match input.model.clone() {
+        .Some(raw) => {
+            let colon: i64 = -1
+            let i: u64 = 0
+            while i < raw.len() {
+                if raw.byte(i) == 58 {
+                    colon = i.to_i64()
+                }
+                i = i + 1
+            }
+            if colon > 0 {
+                let base = raw[0..colon.to_u64()].clone()
+                let suffix = raw[colon.to_u64() + 1..raw.len()].clone()
+                if is_level(suffix) {
+                    out.model = Option<str>.Some(base)
+                    if out.thinking.is_none() {
+                        out.thinking = Option<str>.Some(suffix)
+                    }
+                }
+            }
+        },
+        .None => (),
+    }
+    out
+}
+
+pub fn setup(args_in: bloodpi.cli.args.CliArgs, cwd: str, env: bloodpi.core.config.Env) -> SetupResult needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let args = normalized_args(args_in)
+    let agent_dir = agent_dir_for(args, env)
+    let trusted = args.approve == Option<bool>.Some(true)
+    let settings = bloodpi.core.config.load_settings_relaxed(bloodpi.core.config.SettingsRequest {
+        cwd: cwd.clone(),
+        agent_dir: agent_dir.clone(),
+        project_trusted: trusted,
+    })
+    let session_dir = session_dir_for(args, env, settings, agent_dir)
+    let models_path = path_join(agent_dir, "models.json")
+    let loaded = bloodpi.core.models.load_models(bloodpi.core.models.LoadOptions { path: models_path })
+    let resolution = resolve_model(args, settings, loaded.models)
+    if !resolution.ok {
+        return SetupResult { ok: false, error: resolution.error, runtime: Option<Runtime>.None }
+    }
+    let model = match resolution.model {
+        .Some(value) => value,
+        .None => return SetupResult { ok: false, error: "Error: Model not found. Use --list-models to see available models.\n", runtime: Option<Runtime>.None },
+    }
+    let provider = match resolution.provider {
+        .Some(value) => value,
+        .None => return SetupResult { ok: false, error: "Error: Unknown provider \"${model.provider}\". Use --list-models to see available providers/models.\n", runtime: Option<Runtime>.None },
+    }
+    let api_key = match args.api_key.clone() {
+        .Some(value) => value,
+        .None => match provider.raw_api_key.clone() {
+            .Some(value) => value,
+            .None => {
+                match bloodpi.core.credentials.env_api_key(model.provider, env) {
+                    .Some(resolution_key) => match resolution_key.key {
+                        .Some(value) => value,
+                        .None => "",
+                    },
+                    .None => "",
+                }
+            },
+        },
+    }
+    if api_key.len() == 0 {
+        let message = "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key. See:\n  docs/providers.md\n  docs/models.md\n"
+        return SetupResult { ok: false, error: message, runtime: Option<Runtime>.None }
+    }
+    let thinking_pair = select_thinking(args, settings, model)
+    let thinking_level = thinking_pair.0
+    let startup_stderr = "${resolution.warning}${thinking_pair.1}"
+
+    let session_result: (bool, str, bloodpi.core.session.Session) = if args.no_session {
+        let made = try {
+            Option<bloodpi.core.session.Session>.Some(bloodpi.core.session.new_session(cwd, "", Option<str>.None)?)
+        } catch {
+            bloodpi.core.session.Error { detail, .. } => {
+                return SetupResult { ok: false, error: "Error: ${detail}\n", runtime: Option<Runtime>.None }
+            },
+        }
+        let sess = made ?? bloodpi.core.session.new_session(cwd, "fallback-session", Option<str>.None) catch { bloodpi.core.session.Error { .. } => bloodpi.core.session.Session.create(cwd, "fallback-session", "1970-01-01T00:00:00.000Z", Option<str>.None) catch { bloodpi.core.session.Error { .. } => bloodpi.core.session.Session { file_entries: [], session_id: "", cwd: cwd.clone(), session_file: "", leaf_id: Option<str>.None, clock_timestamp: "", id_seed: "", clock_counter: 0, migrated: false, flushed: true } } }
+        (false, "", sess)
+    } else {
+        let dir_ok = try {
+            bloodpi.core.fs.make_dir_all(session_dir)?
+            true
+        } catch {
+            bloodpi.core.fs.Error { .. } => false,
+        }
+        if !dir_ok {
+            return SetupResult { ok: false, error: "Error: cannot create session directory ${session_dir}\n", runtime: Option<Runtime>.None }
+        }
+        if args.fork.is_some() {
+            let source_arg = args.fork.clone() ?? ""
+            let source_path = if std.sys.Fs.exists(source_arg) catch { std.sys.IoError { .. } => false } {
+                source_arg.clone()
+            } else {
+                match same_session_id_in_dir(session_dir, source_arg) {
+                    .Some(found) => found,
+                    .None => {
+                        return SetupResult { ok: false, error: "No session found matching '${source_arg}'\n", runtime: Option<Runtime>.None }
+                    },
+                }
+            }
+            let new_id = args.session_id.clone() ?? ""
+            let forked = try {
+                Option<bloodpi.core.session.Session>.Some(bloodpi.core.session.fork_from(source_path, bloodpi.core.session.ForkRequest {
+                    target_cwd: cwd.clone(),
+                    target_dir: session_dir.clone(),
+                    new_id: new_id,
+                    timestamp: "",
+                })?)
+            } catch {
+                bloodpi.core.session.Error { detail, .. } => {
+                    return SetupResult { ok: false, error: "Error: ${detail}\n", runtime: Option<Runtime>.None }
+                },
+            }
+            let sess = match forked {
+                .Some(value) => value,
+                .None => return SetupResult { ok: false, error: "Error: fork failed\n", runtime: Option<Runtime>.None },
+            }
+            (true, sess.session_file.clone(), sess)
+        } else if args.continue_ || args.resume {
+            let recent = bloodpi.core.session.find_most_recent_session(session_dir, Option<str>.Some(cwd.clone()))
+            match recent {
+                .None => {
+                    let label = if args.continue_ { "--continue" } else { "--resume" }
+                    return SetupResult { ok: false, error: "No session found matching '${label}'\n", runtime: Option<Runtime>.None }
+                },
+                .Some(path) => {
+                    let opened = try {
+                        Option<bloodpi.core.session.Session>.Some(bloodpi.core.session.open(path, bloodpi.core.session.OpenRequest { cwd: cwd.clone(), timestamp: "", id: "" })?)
+                    } catch {
+                        bloodpi.core.session.Error { detail, .. } => {
+                            return SetupResult { ok: false, error: "Error: ${detail}\n", runtime: Option<Runtime>.None }
+                        },
+                    }
+                    let sess = match opened {
+                        .Some(value) => value,
+                        .None => return SetupResult { ok: false, error: "Error: open session failed\n", runtime: Option<Runtime>.None },
+                    }
+                    (true, sess.session_file.clone(), sess)
+                },
+            }
+        } else {
+            let requested_id = args.session_id.clone()
+            let uuid_text = try {
+                let uuid = std.Uuid.v7()?
+                Option<str>.Some(uuid.text())
+            } catch {
+                std.os.Errno { .. } => Option<str>.None,
+            }
+            let generated_id = uuid_text ?? ""
+            let chosen_id = requested_id ?? generated_id
+            let ts = bloodpi.core.session.iso_now()
+            let file_name = "${bloodpi.cli.util.file_timestamp(ts)}_${chosen_id}.jsonl"
+            let session_path = path_join(session_dir, file_name)
+            let opened = try {
+                Option<bloodpi.core.session.Session>.Some(bloodpi.core.session.open(session_path, bloodpi.core.session.OpenRequest {
+                    cwd: cwd.clone(),
+                    timestamp: ts,
+                    id: chosen_id,
+                })?)
+            } catch {
+                bloodpi.core.session.Error { detail, .. } => {
+                    return SetupResult { ok: false, error: "Error: ${detail}\n", runtime: Option<Runtime>.None }
+                },
+            }
+            let sess = match opened {
+                .Some(value) => value,
+                .None => return SetupResult { ok: false, error: "Error: open session failed\n", runtime: Option<Runtime>.None },
+            }
+            (true, sess.session_file.clone(), sess)
+        }
+    }
+    let persistent_session = session_result.0
+    let session_file = session_result.1
+    let mut_session = session_result.2
+    let _model_entry = try {
+        bloodpi.core.session.append_model_change(mut mut_session, model.provider.clone(), model.id.clone())?
+    } catch {
+        bloodpi.core.session.Error { detail, .. } => {
+            return SetupResult { ok: false, error: "Error: ${detail}\n", runtime: Option<Runtime>.None }
+        },
+    }
+    let _thinking_entry = try {
+        bloodpi.core.session.append_thinking_level_change(mut mut_session, thinking_level.clone())?
+    } catch {
+        bloodpi.core.session.Error { detail, .. } => {
+            return SetupResult { ok: false, error: "Error: ${detail}\n", runtime: Option<Runtime>.None }
+        },
+    }
+    let name_set = args.name.clone()
+    match name_set.clone() {
+        .Some(name_value) => {
+            let _info = try {
+                bloodpi.core.session.append_session_info(mut mut_session, name_value.clone())?
+            } catch {
+                bloodpi.core.session.Error { detail, .. } => {
+                    return SetupResult { ok: false, error: "Error: ${detail}\n", runtime: Option<Runtime>.None }
+                },
+            }
+        },
+        .None => (),
+    }
+    let auto_compaction = bloodpi.core.config.compaction_enabled(settings)
+    let auto_retry = bloodpi.core.config.retry_enabled(settings)
+    SetupResult {
+        ok: true,
+        error: "",
+        runtime: Option<Runtime>.Some(Runtime {
+            cwd: cwd.clone(),
+            env: env.clone(),
+            agent_dir: agent_dir,
+            session_dir: session_dir,
+            settings: settings,
+            models_file: loaded.models,
+            model: model,
+            provider: provider,
+            api_key: api_key,
+            thinking_level: thinking_level,
+            session: mut_session,
+            persistent_session: persistent_session,
+            session_file: session_file,
+            session_name: name_set,
+            system_added: false,
+            startup_stderr: startup_stderr,
+            auto_compaction: auto_compaction,
+            auto_retry: auto_retry,
+            steering_mode: "one-at-a-time",
+            follow_up_mode: "one-at-a-time",
+            args: args.clone(),
+        }),
+    }
+}
+
+fn parse_uint_part(text: str, start: u64, length: u64) -> u64 {
+    let value: u64 = 0
+    let i = 0
+    while i < length && start + i < text.len() {
+        let b = text.byte(start + i)
+        if b >= 48 && b <= 57 {
+            value = value * 10 + (b - 48).to_u64()
+        }
+        i = i + 1
+    }
+    value
+}
+
+fn now_millis() -> u64 needs { std.sys.Clock } {
+    let text = bloodpi.core.session.iso_now()
+    if text.len() < 20 {
+        return 0
+    }
+    let year = parse_uint_part(text, 0, 4).to_i64()
+    let month = parse_uint_part(text, 5, 2).to_i64()
+    let day = parse_uint_part(text, 8, 2).to_i64()
+    let hour = parse_uint_part(text, 11, 2).to_i64()
+    let minute = parse_uint_part(text, 14, 2).to_i64()
+    let second = parse_uint_part(text, 17, 2).to_i64()
+    let millis = if text.len() >= 23 { parse_uint_part(text, 20, 3).to_i64() } else { 0 }
+    let adjusted_year = if month <= 2 { year - 1 } else { year }
+    let era = if adjusted_year >= 0 { adjusted_year / 400 } else { (adjusted_year - 399) / 400 }
+    let yoe = adjusted_year - era * 400
+    let shifted_month = if month > 2 { month - 3 } else { month + 9 }
+    let doy = (153 * shifted_month + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let days = era * 146097 + doe - 719468
+    let seconds = days * 86400 + hour * 3600 + minute * 60 + second
+    (seconds * 1000 + millis).to_u64()
+}
+
+fn json_number_raw(value: bloodpi.core.json.Value, key: str, fallback: str) -> str {
+    match bloodpi.cli.util.get_value(value, key) {
+        .Some(found) => match found {
+            bloodpi.core.json.Value.Number(number) => number.raw.clone(),
+            _ => fallback.clone(),
+        },
+        .None => fallback.clone(),
+    }
+}
+
+fn usage_json_from(value: bloodpi.core.json.Value, final: bool) -> bloodpi.core.json.Value {
+    let input = bloodpi.cli.util.json_u64(value, "input", 0)
+    let output = bloodpi.cli.util.json_u64(value, "output", 0)
+    let cache_read = bloodpi.cli.util.json_u64(value, "cacheRead", 0)
+    let cache_write = bloodpi.cli.util.json_u64(value, "cacheWrite", 0)
+    let reasoning = bloodpi.cli.util.json_u64(value, "reasoning", 0)
+    let total_tokens = bloodpi.cli.util.json_u64(value, "totalTokens", input + output + cache_read + cache_write)
+    let detailed = final && total_tokens > 0
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "input", bloodpi.cli.util.jnum(input))
+    bloodpi.cli.util.put(mut obj, "output", bloodpi.cli.util.jnum(output))
+    bloodpi.cli.util.put(mut obj, "cacheRead", bloodpi.cli.util.jnum(cache_read))
+    bloodpi.cli.util.put(mut obj, "cacheWrite", bloodpi.cli.util.jnum(cache_write))
+    if detailed {
+        bloodpi.cli.util.put(mut obj, "reasoning", bloodpi.cli.util.jnum(reasoning))
+    }
+    bloodpi.cli.util.put(mut obj, "totalTokens", bloodpi.cli.util.jnum(total_tokens))
+    let cost_src = bloodpi.cli.util.get_value(value, "cost") ?? bloodpi.core.json.Value.Null
+    let cost = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut cost, "input", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: json_number_raw(cost_src, "input", "0") }))
+    bloodpi.cli.util.put(mut cost, "output", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: json_number_raw(cost_src, "output", "0") }))
+    bloodpi.cli.util.put(mut cost, "cacheRead", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: json_number_raw(cost_src, "cacheRead", "0") }))
+    bloodpi.cli.util.put(mut cost, "cacheWrite", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: json_number_raw(cost_src, "cacheWrite", "0") }))
+    bloodpi.cli.util.put(mut cost, "total", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: json_number_raw(cost_src, "total", "0") }))
+    if detailed {
+        bloodpi.cli.util.put(mut cost, "totalFromProvider", bloodpi.cli.util.jbool(false))
+    }
+    bloodpi.cli.util.put(mut obj, "cost", bloodpi.cli.util.jobj(cost))
+    bloodpi.cli.util.jobj(obj)
+}
+
+fn decorate_user(message: bloodpi.core.json.Value, timestamp: u64) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "role", bloodpi.core.json.Value.String("user"))
+    let content = bloodpi.cli.util.get_value(message, "content") ?? bloodpi.core.json.Value.Null
+    bloodpi.cli.util.put(mut obj, "content", content)
+    bloodpi.cli.util.put(mut obj, "timestamp", bloodpi.cli.util.jnum(timestamp))
+    bloodpi.cli.util.jobj(obj)
+}
+
+fn decorate_assistant(message: bloodpi.core.json.Value, timestamp: u64, duration_ms: u64, thinking_level: str, final: bool) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "role", bloodpi.core.json.Value.String("assistant"))
+    bloodpi.cli.util.put(mut obj, "content", bloodpi.cli.util.get_value(message, "content") ?? bloodpi.core.json.Value.Null)
+    bloodpi.cli.util.put(mut obj, "api", bloodpi.core.json.Value.String(bloodpi.cli.util.get_str(message, "api") ?? ""))
+    bloodpi.cli.util.put(mut obj, "provider", bloodpi.core.json.Value.String(bloodpi.cli.util.get_str(message, "provider") ?? ""))
+    bloodpi.cli.util.put(mut obj, "model", bloodpi.core.json.Value.String(bloodpi.cli.util.get_str(message, "model") ?? ""))
+    let usage_src = bloodpi.cli.util.get_value(message, "usage") ?? bloodpi.core.json.Value.Null
+    bloodpi.cli.util.put(mut obj, "usage", usage_json_from(usage_src, final))
+    bloodpi.cli.util.put(mut obj, "stopReason", bloodpi.core.json.Value.String(bloodpi.cli.util.get_str(message, "stopReason") ?? ""))
+    bloodpi.cli.util.put(mut obj, "timestamp", bloodpi.cli.util.jnum(timestamp))
+    match bloodpi.cli.util.get_str(message, "responseId") {
+        .Some(value) => bloodpi.cli.util.put(mut obj, "responseId", bloodpi.core.json.Value.String(value)),
+        .None => (),
+    }
+    match bloodpi.cli.util.get_str(message, "responseModel") {
+        .Some(value) => bloodpi.cli.util.put(mut obj, "responseModel", bloodpi.core.json.Value.String(value)),
+        .None => (),
+    }
+    match bloodpi.cli.util.get_str(message, "rawStopReason") {
+        .Some(value) => bloodpi.cli.util.put(mut obj, "rawStopReason", bloodpi.core.json.Value.String(value)),
+        .None => (),
+    }
+    if final {
+        bloodpi.cli.util.put(mut obj, "durationMs", bloodpi.cli.util.jnum(duration_ms))
+        bloodpi.cli.util.put(mut obj, "thinkingLevel", bloodpi.core.json.Value.String(thinking_level.clone()))
+    }
+    match bloodpi.cli.util.get_str(message, "errorMessage") {
+        .Some(value) => bloodpi.cli.util.put(mut obj, "errorMessage", bloodpi.core.json.Value.String(value)),
+        .None => (),
+    }
+    bloodpi.cli.util.jobj(obj)
+}
+
+fn decorate_message(message: bloodpi.core.json.Value, timestamp: u64, duration_ms: u64, thinking_level: str, final: bool) -> bloodpi.core.json.Value {
+    let role = bloodpi.cli.util.get_str(message, "role") ?? ""
+    if role == "assistant" {
+        return decorate_assistant(message, timestamp, duration_ms, thinking_level, final)
+    }
+    if role == "user" {
+        return decorate_user(message, timestamp)
+    }
+    if role == "toolResult" {
+        let obj = message.clone()
+        match obj {
+            bloodpi.core.json.Value.Object(source) => {
+                let out = bloodpi.core.json.Object.new()
+                for i in 0..source.keys.len() {
+                    bloodpi.cli.util.put(mut out, source.keys[i].clone(), source.values[i].clone())
+                }
+                if bloodpi.cli.util.get_value(message, "timestamp").is_none() {
+                    bloodpi.cli.util.put(mut out, "timestamp", bloodpi.cli.util.jnum(timestamp))
+                }
+                return bloodpi.cli.util.jobj(out)
+            },
+            _ => return message.clone(),
+        }
+    }
+    message.clone()
+}
+
+fn strip_event_partial(event: bloodpi.core.json.Value) -> bloodpi.core.json.Value {
+    match event {
+        bloodpi.core.json.Value.Object(source) => {
+            let out = bloodpi.core.json.Object.new()
+            for i in 0..source.keys.len() {
+                if source.keys[i] == "partial" {
+                    continue
+                }
+                bloodpi.cli.util.put(mut out, source.keys[i].clone(), source.values[i].clone())
+            }
+            bloodpi.cli.util.jobj(out)
+        },
+        _ => event,
+    }
+}
+
+fn tool_short_description(name: str) -> str {
+    if name == "read" { return "Read file contents" }
+    if name == "bash" { return "Execute bash commands (ls, grep, find, etc.)" }
+    if name == "edit" { return "Make precise file edits with exact text replacement, including multiple disjoint edits in one call" }
+    if name == "write" { return "Create or overwrite files" }
+    if name == "grep" { return "Search file contents for patterns (respects .gitignore)" }
+    if name == "find" { return "Find files by glob pattern (respects .gitignore)" }
+    if name == "ls" { return "List directory contents" }
+    if name == "codemode" { return "Run JavaScript that calls other tools" }
+    if name == "tool_search" { return "Search for and load available tools" }
+    name.clone()
+}
+
+fn tools_section_text(names: Vec<str>) -> str {
+    let out = "<tools>\n"
+    if names.len() == 0 {
+        out = "${out}(none)\n"
+    }
+    for name in names {
+        out = "${out}- ${name}: ${tool_short_description(name)}\n"
+    }
+    out = "${out}\nAdditional tools may be available.\n</tools>"
+    out
+}
+
+fn sections_rules(names: Vec<str>) -> str {
+    let has_read = bloodpi.cli.util.contains(names, "read")
+    let has_bash = bloodpi.cli.util.contains(names, "bash")
+    let has_edit = bloodpi.cli.util.contains(names, "edit")
+    let has_write = bloodpi.cli.util.contains(names, "write")
+    let has_grep = bloodpi.cli.util.contains(names, "grep")
+    let has_find = bloodpi.cli.util.contains(names, "find")
+    let has_ls = bloodpi.cli.util.contains(names, "ls")
+    let out = "<rules>\n"
+    if has_bash && !has_grep && !has_find && !has_ls {
+        out = "${out}- Use bash for file operations like ls, rg, find\n"
+    }
+    if has_read {
+        out = "${out}- Use read to examine files instead of cat or sed.\n"
+    }
+    if has_bash {
+        out = "${out}- You can inspect PI_* environment variables for current model and session details.\n"
+    }
+    if has_edit {
+        out = "${out}- Use edit for targeted changes. Batch changes to one file in a single call.\n"
+        out = "${out}- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n"
+    }
+    if has_write {
+        out = "${out}- Use write only for new files or complete rewrites.\n"
+    }
+    if bloodpi.cli.util.contains(names, "codemode") {
+        out = "${out}- Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.\n"
+    }
+    out = "${out}- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>"
+    out
+}
+
+fn join_texts(values: Vec<str>, sep: str) -> str {
+    let out = ""
+    for i in 0..values.len() {
+        if i > 0 {
+            out = "${out}${sep}"
+        }
+        out = "${out}${values[i]}"
+    }
+    out
+}
+
+fn context_files_for(runtime: Runtime) -> Vec<bloodpi.core.resources.ContextFile> needs { std.sys.Fs } {
+    if runtime.args.no_context_files {
+        return []
+    }
+    bloodpi.core.resources.load_context_files(bloodpi.core.resources.ContextRequest {
+        cwd: runtime.cwd.clone(),
+        agent_dir: runtime.agent_dir.clone(),
+    })
+}
+
+fn project_context_render(files: Vec<bloodpi.core.resources.ContextFile>) -> str {
+    let out = "Project-specific instructions and guidelines:"
+    for file in files {
+        out = "${out}\n\n<project_instructions path=\"${file.path}\">\n${file.content}\n</project_instructions>"
+    }
+    out
+}
+
+fn sections_json(runtime: Runtime) -> bloodpi.core.json.Value needs { std.sys.Fs } {
+    let obj = bloodpi.core.json.Object.new()
+    let custom = runtime.args.system_prompt.clone()
+    let has_custom = match custom.clone() {
+        .Some(text) => text.len() > 0,
+        .None => false,
+    }
+    if has_custom {
+        let custom_text = custom ?? ""
+        bloodpi.cli.util.put(mut obj, "preamble", bloodpi.core.json.Value.String(custom_text))
+    } else {
+        bloodpi.cli.util.put(mut obj, "preamble", bloodpi.core.json.Value.String("You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code."))
+        let names = selected_tool_names(runtime.args)
+        bloodpi.cli.util.put(mut obj, "tools", bloodpi.core.json.Value.String(tools_section_text(names)))
+        bloodpi.cli.util.put(mut obj, "rules", bloodpi.core.json.Value.String(sections_rules(names)))
+        bloodpi.cli.util.put(mut obj, "docs", bloodpi.core.json.Value.String("<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: /nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/README.md\n- Additional docs: /nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/docs\n- Examples: /nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/lib/pi/node_modules/@earendil-works/pi-coding-agent/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>"))
+    }
+    let addendum_text = join_texts(runtime.args.append_system_prompt, "\n")
+    if addendum_text.len() > 0 {
+        bloodpi.cli.util.put(mut obj, "addendum", bloodpi.core.json.Value.String("<addendum>\n${addendum_text}\n</addendum>"))
+    }
+    let context_files = context_files_for(runtime)
+    if context_files.len() > 0 {
+        let rendered = project_context_render(context_files)
+        bloodpi.cli.util.put(mut obj, "project_context", bloodpi.core.json.Value.String("<project_context>\n${rendered}\n</project_context>"))
+    }
+    let model_name = if runtime.model.name.len() > 0 { runtime.model.name.clone() } else { runtime.model.id.clone() }
+    let model_body = if runtime.model.name == runtime.model.id || runtime.model.name.len() == 0 {
+        "You are powered by the model ${model_name} (provider: ${runtime.model.provider})."
+    } else {
+        "You are powered by the model ${model_name} (id: ${runtime.model.id}, provider: ${runtime.model.provider})."
+    }
+    let model_section = "<model>\n${model_body}\n</model>"
+    bloodpi.cli.util.put(mut obj, "model", bloodpi.core.json.Value.String(model_section))
+    let cwd_section = "<cwd>\n${runtime.cwd}\n</cwd>"
+    bloodpi.cli.util.put(mut obj, "cwd", bloodpi.core.json.Value.String(cwd_section))
+    bloodpi.cli.util.jobj(obj)
+}
+
+fn constrained_sampling_json() -> bloodpi.core.json.Value {
+    let cs = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut cs, "type", bloodpi.cli.util.jstr("json_schema"))
+    bloodpi.cli.util.put(mut cs, "strict", bloodpi.cli.util.jstr("prefer"))
+    bloodpi.cli.util.jobj(cs)
+}
+
+fn ordered_params(tool: bloodpi.core.agent_loop.AgentTool) -> bloodpi.core.json.Value {
+    let out = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut out, "type", bloodpi.cli.util.get_value(tool.parameters, "type") ?? bloodpi.cli.util.jstr("object"))
+    bloodpi.cli.util.put(mut out, "required", bloodpi.cli.util.get_value(tool.parameters, "required") ?? bloodpi.cli.util.jarr([]))
+    bloodpi.cli.util.put(mut out, "properties", bloodpi.cli.util.get_value(tool.parameters, "properties") ?? bloodpi.cli.util.jobj(bloodpi.core.json.Object.new()))
+    bloodpi.cli.util.jobj(out)
+}
+
+fn tools_added_json(runtime: Runtime) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    for tool in build_tools(runtime.args) {
+        let decl = bloodpi.core.json.Object.new()
+        bloodpi.cli.util.put(mut decl, "name", bloodpi.cli.util.jstr(tool.name))
+        bloodpi.cli.util.put(mut decl, "description", bloodpi.cli.util.jstr(tool.description))
+        bloodpi.cli.util.put(mut decl, "parameters", ordered_params(tool))
+        bloodpi.cli.util.put(mut decl, "constrainedSampling", constrained_sampling_json())
+        out.push(bloodpi.cli.util.jobj(decl))
+    }
+    out
+}
+
+pub fn system_message_for(runtime: Runtime, timestamp: u64) -> bloodpi.core.json.Value needs { std.sys.Fs } {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "role", bloodpi.cli.util.jstr("system"))
+    bloodpi.cli.util.put(mut obj, "content", bloodpi.cli.util.jstr(""))
+    let sections = sections_json(runtime)
+    bloodpi.cli.util.put(mut obj, "sections", sections)
+    bloodpi.cli.util.put(mut obj, "timestamp", bloodpi.cli.util.jnum(timestamp))
+    let names = selected_tool_names(runtime.args)
+    if names.len() > 0 {
+        bloodpi.cli.util.put(mut obj, "toolsAdded", bloodpi.cli.util.jarr(tools_added_json(runtime)))
+    }
+    bloodpi.cli.util.jobj(obj)
+}
+
+pub fn system_message() -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "role", bloodpi.cli.util.jstr("system"))
+    bloodpi.cli.util.put(mut obj, "content", bloodpi.cli.util.jstr(""))
+    bloodpi.cli.util.jobj(obj)
+}
+
+pub fn selected_tool_names(args: bloodpi.cli.args.CliArgs) -> Vec<str> {
+    if args.no_tools {
+        return []
+    }
+    let names: Vec<str> = []
+    if args.no_builtin_tools == false {
+        names.push("read")
+        names.push("bash")
+        names.push("edit")
+        names.push("write")
+    }
+    match args.tools.clone() {
+        .Some(raw) => {
+            let cleaned = std.text.replace(raw, " ", ",")
+            let parts = std.text.split(cleaned, ",")
+            let tokens: Vec<str> = []
+            let modifiers: u64 = 0
+            for part in parts {
+                let trimmed = part.trim().clone()
+                if trimmed.len() > 0 {
+                    tokens.push(trimmed.clone())
+                    if trimmed.byte(0) == 43 || trimmed.byte(0) == 45 {
+                        modifiers = modifiers + 1
+                    }
+                }
+            }
+            if modifiers > 0 && modifiers == tokens.len() {
+                for token in tokens.clone() {
+                    if token.byte(0) == 43 {
+                        let name = token[1..token.len()].clone()
+                        if name.len() > 0 && bloodpi.cli.util.contains(names, name) == false {
+                            names.push(name)
+                        }
+                    } else {
+                        let name = token[1..token.len()].clone()
+                        let kept: Vec<str> = []
+                        for item in names.clone() {
+                            if item != name {
+                                kept.push(item.clone())
+                            }
+                        }
+                        names = kept
+                    }
+                }
+            } else if modifiers == 0 {
+                names = []
+                for token in tokens.clone() {
+                    if bloodpi.cli.util.contains(names, token) == false {
+                        names.push(token.clone())
+                    }
+                }
+            }
+        },
+        .None => (),
+    }
+    match args.exclude_tools.clone() {
+        .Some(raw) => {
+            let parts = std.text.split(raw, ",")
+            let kept: Vec<str> = []
+            let item_index = 0
+            while item_index < names.len() {
+                let item = names[item_index]
+                let excluded = false
+                let part_index = 0
+                while part_index < parts.len() {
+                    if parts[part_index].trim() == item {
+                        excluded = true
+                    }
+                    part_index = part_index + 1
+                }
+                if !excluded {
+                    kept.push(item.clone())
+                }
+                item_index = item_index + 1
+            }
+            names = kept
+        },
+        .None => (),
+    }
+    names
+}
+
+fn string_array(items: Vec<str>) -> bloodpi.core.json.Value {
+    let out: Vec<bloodpi.core.json.Value> = []
+    for item in items {
+        out.push(bloodpi.cli.util.jstr(item))
+    }
+    bloodpi.cli.util.jarr(out)
+}
+
+fn schema_string(description: str) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "type", bloodpi.cli.util.jstr("string"))
+    bloodpi.cli.util.put(mut obj, "description", bloodpi.cli.util.jstr(description))
+    bloodpi.cli.util.jobj(obj)
+}
+
+fn schema_number(description: str) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "type", bloodpi.cli.util.jstr("number"))
+    bloodpi.cli.util.put(mut obj, "description", bloodpi.cli.util.jstr(description))
+    bloodpi.cli.util.jobj(obj)
+}
+
+pub fn tool_definition(name: str) -> bloodpi.core.agent_loop.AgentTool {
+    let description = if name == "read" {
+        "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete."
+    } else if name == "bash" {
+        "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds."
+    } else if name == "edit" {
+        "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes."
+    } else if name == "write" {
+        "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories."
+    } else if name == "grep" {
+        "Search file contents for patterns."
+    } else if name == "find" {
+        "Find files by glob pattern."
+    } else if name == "ls" {
+        "List directory contents."
+    } else {
+        "Tool ${name}"
+    }
+    let props = bloodpi.core.json.Object.new()
+    let required: Vec<bloodpi.core.json.Value> = []
+    if name == "read" {
+        bloodpi.cli.util.put(mut props, "path", schema_string("Path to the file to read (relative or absolute)"))
+        bloodpi.cli.util.put(mut props, "offset", schema_number("Line number to start reading from (1-indexed)"))
+        bloodpi.cli.util.put(mut props, "limit", schema_number("Maximum number of lines to read"))
+        required.push(bloodpi.cli.util.jstr("path"))
+    } else if name == "bash" {
+        bloodpi.cli.util.put(mut props, "command", schema_string("Shell command to execute"))
+        bloodpi.cli.util.put(mut props, "timeout", schema_number("Timeout in seconds (optional, no default timeout)"))
+        required.push(bloodpi.cli.util.jstr("command"))
+    } else if name == "edit" {
+        bloodpi.cli.util.put(mut props, "path", schema_string("Path to the file to edit (relative or absolute)"))
+        let item_props = bloodpi.core.json.Object.new()
+        bloodpi.cli.util.put(mut item_props, "oldText", schema_string("Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."))
+        bloodpi.cli.util.put(mut item_props, "newText", schema_string("Replacement text for this targeted edit."))
+        let item_required: Vec<bloodpi.core.json.Value> = []
+        item_required.push(bloodpi.cli.util.jstr("oldText"))
+        item_required.push(bloodpi.cli.util.jstr("newText"))
+        let item = bloodpi.core.json.Object.new()
+        bloodpi.cli.util.put(mut item, "type", bloodpi.cli.util.jstr("object"))
+        bloodpi.cli.util.put(mut item, "required", bloodpi.cli.util.jarr(item_required))
+        bloodpi.cli.util.put(mut item, "properties", bloodpi.cli.util.jobj(item_props))
+        let edits = bloodpi.core.json.Object.new()
+        bloodpi.cli.util.put(mut edits, "type", bloodpi.cli.util.jstr("array"))
+        bloodpi.cli.util.put(mut edits, "items", bloodpi.cli.util.jobj(item))
+        bloodpi.cli.util.put(mut edits, "description", bloodpi.cli.util.jstr("One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."))
+        bloodpi.cli.util.put(mut props, "edits", bloodpi.cli.util.jobj(edits))
+        required.push(bloodpi.cli.util.jstr("path"))
+        required.push(bloodpi.cli.util.jstr("edits"))
+    } else if name == "write" {
+        bloodpi.cli.util.put(mut props, "path", schema_string("Path to the file to write (relative or absolute)"))
+        bloodpi.cli.util.put(mut props, "content", schema_string("Content to write to the file"))
+        required.push(bloodpi.cli.util.jstr("path"))
+        required.push(bloodpi.cli.util.jstr("content"))
+    } else {
+        bloodpi.cli.util.put(mut props, "path", schema_string("Path"))
+        required.push(bloodpi.cli.util.jstr("path"))
+    }
+    let params = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut params, "type", bloodpi.cli.util.jstr("object"))
+    bloodpi.cli.util.put(mut params, "required", bloodpi.cli.util.jarr(required))
+    bloodpi.cli.util.put(mut params, "properties", bloodpi.cli.util.jobj(props))
+    bloodpi.core.agent_loop.AgentTool {
+        name: name.clone(),
+        description: description,
+        parameters: bloodpi.cli.util.jobj(params),
+        behavior: bloodpi.core.agent_loop.ToolBehavior.Builtin(name.clone()),
+    }
+}
+
+pub fn build_tools(args: bloodpi.cli.args.CliArgs) -> Vec<bloodpi.core.agent_loop.AgentTool> {
+    let out: Vec<bloodpi.core.agent_loop.AgentTool> = []
+    for name in selected_tool_names(args) {
+        if name == "read" || name == "bash" || name == "edit" || name == "write" || name == "grep" || name == "find" || name == "ls" {
+            out.push(tool_definition(name))
+        }
+    }
+    out
+}
+
+fn content_text(message: bloodpi.core.json.Value) -> str {
+    bloodpi.cli.util.text_of_content(message)
+}
+
+pub fn augment_events(raw: Vec<bloodpi.core.json.Value>, system: bloodpi.core.json.Value, duration_ms: u64, thinking_level: str) -> Vec<bloodpi.core.json.Value> needs { std.sys.Clock } {
+    let out: Vec<bloodpi.core.json.Value> = []
+    let pending_updates: Vec<u64> = []
+    for event in raw {
+        let kind = bloodpi.cli.util.get_str(event, "type") ?? ""
+        if kind == "message_start" || kind == "message_end" {
+            let message = bloodpi.cli.util.get_value(event, "message") ?? bloodpi.core.json.Value.Null
+            let role = bloodpi.cli.util.get_str(message, "role") ?? ""
+            let timestamp = now_millis()
+            let is_end = kind == "message_end"
+            let decorated = decorate_message(message.clone(), timestamp, duration_ms, thinking_level, is_end && role == "assistant")
+            let obj = bloodpi.core.json.Object.new()
+            bloodpi.cli.util.put(mut obj, "type", bloodpi.cli.util.jstr(kind))
+            bloodpi.cli.util.put(mut obj, "message", decorated)
+            out.push(bloodpi.cli.util.jobj(obj))
+            if is_end && role == "assistant" {
+                let usage_src = bloodpi.cli.util.get_value(decorated, "usage") ?? bloodpi.core.json.Value.Null
+                let final_usage = usage_json_from(usage_src, true)
+                let content_items: Vec<bloodpi.core.json.Value> = match bloodpi.cli.util.get_value(message, "content") {
+                    .Some(value) => value.as_array() ?? [],
+                    .None => [],
+                }
+                for idx in pending_updates.clone() {
+                    let old = out[idx].clone()
+                    let ae_raw = bloodpi.cli.util.get_value(old, "assistantMessageEvent") ?? bloodpi.core.json.Value.Null
+                    let ae = strip_event_partial(ae_raw)
+                    let ae_type = bloodpi.cli.util.get_str(ae, "type") ?? ""
+                    let content_index = bloodpi.cli.util.json_u64(ae, "contentIndex", 0)
+                    if (ae_type == "toolcall_start" || ae_type == "toolcall_end") && content_index < content_items.len() {
+                        let item = content_items[content_index].clone()
+                        if ae_type == "toolcall_start" {
+                            let enriched = bloodpi.core.json.Object.new()
+                            bloodpi.cli.util.put(mut enriched, "type", bloodpi.cli.util.jstr("toolcall_start"))
+                            bloodpi.cli.util.put(mut enriched, "contentIndex", bloodpi.cli.util.jnum(content_index))
+                            match bloodpi.cli.util.get_str(item, "id") {
+                                .Some(value) => bloodpi.cli.util.put(mut enriched, "id", bloodpi.core.json.Value.String(value)),
+                                .None => (),
+                            }
+                            match bloodpi.cli.util.get_str(item, "name") {
+                                .Some(value) => bloodpi.cli.util.put(mut enriched, "toolName", bloodpi.core.json.Value.String(value)),
+                                .None => (),
+                            }
+                            ae = bloodpi.cli.util.jobj(enriched)
+                        } else {
+                            let enriched = bloodpi.core.json.Object.new()
+                            bloodpi.cli.util.put(mut enriched, "type", bloodpi.cli.util.jstr("toolcall_end"))
+                            bloodpi.cli.util.put(mut enriched, "contentIndex", bloodpi.cli.util.jnum(content_index))
+                            bloodpi.cli.util.put(mut enriched, "toolCall", item)
+                            ae = bloodpi.cli.util.jobj(enriched)
+                        }
+                    }
+                    let rebuilt = bloodpi.core.json.Object.new()
+                    bloodpi.cli.util.put(mut rebuilt, "type", bloodpi.cli.util.jstr("message_update"))
+                    bloodpi.cli.util.put(mut rebuilt, "usage", final_usage)
+                    bloodpi.cli.util.put(mut rebuilt, "assistantMessageEvent", ae)
+                    out[idx] = bloodpi.cli.util.jobj(rebuilt)
+                }
+                pending_updates = []
+            }
+            continue
+        }
+        if kind == "message_update" {
+            let ae_raw = bloodpi.cli.util.get_value(event, "assistantMessageEvent") ?? bloodpi.core.json.Value.Null
+            let ae = strip_event_partial(ae_raw)
+            let placeholder = bloodpi.core.json.Object.new()
+            bloodpi.cli.util.put(mut placeholder, "type", bloodpi.cli.util.jstr("message_update"))
+            bloodpi.cli.util.put(mut placeholder, "assistantMessageEvent", ae)
+            pending_updates.push(out.len())
+            out.push(bloodpi.cli.util.jobj(placeholder))
+            continue
+        }
+        if kind == "turn_end" {
+            let timestamp = now_millis()
+            let obj = bloodpi.core.json.Object.new()
+            bloodpi.cli.util.put(mut obj, "type", bloodpi.cli.util.jstr("turn_end"))
+            let message = bloodpi.cli.util.get_value(event, "message") ?? bloodpi.core.json.Value.Null
+            bloodpi.cli.util.put(mut obj, "message", decorate_message(message, timestamp, duration_ms, thinking_level, true))
+            let results_in: Vec<bloodpi.core.json.Value> = match bloodpi.cli.util.get_value(event, "toolResults") {
+                .Some(value) => value.as_array() ?? [],
+                .None => [],
+            }
+            let results_out: Vec<bloodpi.core.json.Value> = []
+            for item in results_in {
+                results_out.push(decorate_message(item, timestamp, duration_ms, thinking_level, true))
+            }
+            bloodpi.cli.util.put(mut obj, "toolResults", bloodpi.cli.util.jarr(results_out))
+            out.push(bloodpi.cli.util.jobj(obj))
+            continue
+        }
+        if kind == "agent_end" {
+            let timestamp = now_millis()
+            let obj = bloodpi.core.json.Object.new()
+            bloodpi.cli.util.put(mut obj, "type", bloodpi.cli.util.jstr("agent_end"))
+            let messages_in: Vec<bloodpi.core.json.Value> = match bloodpi.cli.util.get_value(event, "messages") {
+                .Some(value) => value.as_array() ?? [],
+                .None => [],
+            }
+            let messages_out: Vec<bloodpi.core.json.Value> = []
+            for item in messages_in {
+                let role = bloodpi.cli.util.get_str(item, "role") ?? ""
+                if role == "system" {
+                    if bloodpi.cli.util.get_value(item, "sections").is_none() {
+                        messages_out.push(system.clone())
+                    } else {
+                        messages_out.push(item.clone())
+                    }
+                } else {
+                    messages_out.push(decorate_message(item, timestamp, duration_ms, thinking_level, role == "assistant"))
+                }
+            }
+            bloodpi.cli.util.put(mut obj, "messages", bloodpi.cli.util.jarr(messages_out))
+            bloodpi.cli.util.put(mut obj, "willRetry", bloodpi.cli.util.get_value(event, "willRetry") ?? bloodpi.cli.util.jbool(false))
+            out.push(bloodpi.cli.util.jobj(obj))
+            continue
+        }
+        out.push(event.clone())
+    }
+    let settled = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut settled, "type", bloodpi.cli.util.jstr("agent_settled"))
+    bloodpi.cli.util.put(mut settled, "aborted", bloodpi.cli.util.jbool(false))
+    out.push(bloodpi.cli.util.jobj(settled))
+    out
+}
+
+fn agent_model(model: bloodpi.core.models.ModelDef) -> bloodpi.providers.openai.Model {
+    let inputs: Vec<str> = []
+    inputs.push("text")
+    let seed = bloodpi.providers.openai.ModelSeed {
+        id: model.id.clone(),
+        provider: model.provider.clone(),
+        api: model.api.clone(),
+        base_url: model.base_url.clone(),
+    }
+    let built = bloodpi.providers.openai.Model.new(seed, model.reasoning, inputs)
+    built.context_window = model.context_window
+    built.max_tokens = model.max_tokens
+    built
+}
+
+pub fn prompt_text(prompt: str, runtime: Runtime) -> str {
+    let out = prompt.clone()
+    if out.starts_with("@") {
+        // Attachments are expanded by resource loading when implemented; keep prompt text.
+    }
+    out
+}
+
+fn system_prompt_text(runtime: Runtime) -> str needs { std.sys.Fs } {
+    let sections = sections_json(runtime)
+    let out = ""
+    match sections {
+        .Object(obj) => {
+            let first = true
+            for i in 0..obj.values.len() {
+                match obj.values[i].clone() {
+                    .String(text) => {
+                        if !first {
+                            out = "${out}\n\n"
+                        }
+                        out = "${out}${text}"
+                        first = false
+                    },
+                    _ => (),
+                }
+            }
+        },
+        _ => (),
+    }
+    out
+}
+
+fn replace_entry_message(entry: bloodpi.core.json.Value, message: bloodpi.core.json.Value) -> bloodpi.core.json.Value {
+    match entry {
+        .Object(obj) => {
+            let fresh = bloodpi.core.json.Object.new()
+            for i in 0..obj.keys.len() {
+                let key = obj.keys[i].clone()
+                if key == "message" {
+                    bloodpi.core.json.Object.push(mut fresh, key, message)
+                } else {
+                    bloodpi.core.json.Object.push(mut fresh, key, obj.values[i].clone())
+                }
+            }
+            bloodpi.core.json.Value.Object(fresh)
+        },
+        _ => entry,
+    }
+}
+
+fn sync_session_messages(session: bloodpi.core.session.Session, events: Vec<bloodpi.core.json.Value>, before_count: u64) -> bloodpi.core.session.Session needs { std.sys.Fs } {
+    let messages: Vec<bloodpi.core.json.Value> = []
+    for ev in events {
+        if bloodpi.cli.util.get_str(ev, "type") == Option<str>.Some("message_end") {
+            match bloodpi.cli.util.get_value(ev, "message") {
+                .Some(message) => messages.push(message),
+                .None => (),
+            }
+        }
+    }
+    let updated = session.clone()
+    let msg_index: u64 = 0
+    let i = before_count + 1
+    while i < updated.file_entries.len() {
+        let entry = updated.file_entries[i].clone()
+        if bloodpi.cli.util.get_str(entry, "type") == Option<str>.Some("message") && msg_index < messages.len() {
+            updated.file_entries[i] = replace_entry_message(entry, messages[msg_index].clone())
+            msg_index = msg_index + 1
+        }
+        i = i + 1
+    }
+    if updated.session_file.len() > 0 {
+        let _ = try {
+            bloodpi.core.session.Session.rewrite_atomic(mut updated)?
+        } catch {
+            bloodpi.core.session.Error { .. } => {
+                updated.session_file = ""
+            },
+        }
+    }
+    updated
+}
+
+pub fn run_prompt(runtime_in: Runtime, prompt: str) -> PromptOutcome needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Env , std.sys.Net} {
+    let runtime = runtime_in.clone()
+    let system = system_message_for(runtime, now_millis())
+    let mut_session = runtime.session.clone()
+    let before_count = bloodpi.core.session.Session.entry_count(mut_session)
+    let emit_system = !runtime.system_added
+    let opts = bloodpi.providers.openai.Options.new(runtime.api_key)
+    opts.session_id = Option<str>.Some(runtime.session.session_id.clone())
+    opts.timeout_ms = 15000
+    opts.max_tokens = Option<u64>.Some(runtime.model.max_tokens)
+    match local_transport(runtime.model, runtime.env) {
+        .Some(transport) => opts.transport = Option<bloodpi.providers.openai.TransportOverride>.Some(transport),
+        .None => (),
+    }
+    let tools = build_tools(runtime.args)
+    let config = bloodpi.core.agent_loop.AgentConfig {
+        model: agent_model(runtime.model),
+        options: opts,
+        system_prompt: system_prompt_text(runtime),
+        tools: tools,
+        prompt: prompt_text(prompt, runtime),
+        max_retries: if runtime.auto_retry { 3 } else { 0 },
+        base_delay_ms: 100,
+        max_retry_delay_ms: Option<u64>.Some(5000),
+        compaction: bloodpi.core.compaction.CompactionSettings {
+            enabled: runtime.auto_compaction,
+            reserve_tokens: 16384,
+            keep_recent_tokens: 20000,
+        },
+        steering: [],
+        steering_poll: 0,
+        follow_up: [],
+        follow_up_poll: 0,
+        system_message: Option<bloodpi.core.json.Value>.Some(system.clone()),
+        emit_system: emit_system,
+    }
+    let started_ns = std.perf.now_ns()
+    let run_result = try {
+        Option<bloodpi.core.agent_loop.AgentRunResult>.Some(bloodpi.core.agent_loop.run_agent_in(runtime.cwd.clone(), mut mut_session, config)?)
+    } catch {
+        bloodpi.core.session.Error { detail, .. } => {
+            runtime.session = mut_session
+            return PromptOutcome { ok: false, error: "Error: ${detail}\n", assistant_text: "", events: [], runtime: runtime }
+        },
+    }
+    match run_result {
+        .Some(result) => {
+            let elapsed_ns = std.perf.now_ns() - started_ns
+            let duration_ms = elapsed_ns / 1_000_000
+            let events = augment_events(result.events, system, duration_ms, runtime.thinking_level)
+            let assistant = ""
+            runtime.session = sync_session_messages(mut_session, events, before_count)
+            if emit_system {
+                runtime.system_added = true
+            }
+            let branch = bloodpi.core.session.Session.branch(runtime.session, Option<str>.None)
+            let i = branch.len()
+            while i > 0 {
+                i = i - 1
+                let entry = branch[i].clone()
+                if bloodpi.cli.util.get_str(entry, "type") == Option<str>.Some("message") {
+                    let message = bloodpi.cli.util.get_value(entry, "message") ?? bloodpi.core.json.Value.Null
+                    if bloodpi.cli.util.get_str(message, "role") == Option<str>.Some("assistant") {
+                        assistant = content_text(message)
+                        i = 0
+                    }
+                }
+            }
+            PromptOutcome {
+                ok: true,
+                error: "",
+                assistant_text: assistant,
+                events: events,
+                runtime: runtime,
+            }
+        },
+        .None => PromptOutcome { ok: false, error: "Error: run failed\n", assistant_text: "", events: [], runtime: runtime },
+    }
+}
+
+pub fn session_header_json(runtime: Runtime) -> bloodpi.core.json.Value {
+    bloodpi.core.session.Session.header(runtime.session)
+}

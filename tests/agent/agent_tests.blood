@@ -310,7 +310,7 @@ priv fn load_json(path: str) -> bloodpi.core.json.Value needs { std.sys.Fs } fai
     }
 }
 
-priv fn run_agent_artifact(mut session: bloodpi.core.session.Session, config: bloodpi.core.agent_loop.AgentConfig) -> (bool, bloodpi.core.json.Value) needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+priv fn run_agent_artifact(mut session: bloodpi.core.session.Session, config: bloodpi.core.agent_loop.AgentConfig) -> (bool, bloodpi.core.json.Value) needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Net } {
     let ok = true
     let events = bloodpi.core.json.Value.Array([])
     let usage = bloodpi.core.json.Value.Null

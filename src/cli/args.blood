@@ -1,0 +1,577 @@
+namespace bloodpi.cli.args
+
+// Command-line parser for the frozen pi 1.12.0 CLI surface: flags, aliases,
+// value arity, subcommand capture, selector conflicts and positional prompts.
+
+pub struct CliArgs {
+    pub mode: str,
+    pub print: bool,
+    pub continue_: bool,
+    pub resume: bool,
+    pub session: Option<str>,
+    pub session_id: Option<str>,
+    pub fork: Option<str>,
+    pub session_dir: Option<str>,
+    pub agent_dir: Option<str>,
+    pub no_session: bool,
+    pub name: Option<str>,
+    pub provider: Option<str>,
+    pub model: Option<str>,
+    pub api_key: Option<str>,
+    pub system_prompt: Option<str>,
+    pub append_system_prompt: Vec<str>,
+    pub models: Vec<str>,
+    pub no_tools: bool,
+    pub no_builtin_tools: bool,
+    pub tools: Option<str>,
+    pub exclude_tools: Option<str>,
+    pub thinking: Option<str>,
+    pub extensions: Vec<str>,
+    pub no_extensions: bool,
+    pub no_mcp: bool,
+    pub skills: Vec<str>,
+    pub no_skills: bool,
+    pub prompt_templates: Vec<str>,
+    pub no_prompt_templates: bool,
+    pub themes: Vec<str>,
+    pub use_theme: Option<str>,
+    pub no_themes: bool,
+    pub no_context_files: bool,
+    pub export: Option<str>,
+    pub list_models: Option<bool>,
+    pub list_models_search: Option<str>,
+    pub verbose: bool,
+    pub tui_mode: Option<str>,
+    pub approve: Option<bool>,
+    pub offline: bool,
+    pub help: bool,
+    pub version: bool,
+    pub messages: Vec<str>,
+    pub file_args: Vec<str>,
+    pub command: Option<str>,
+    pub command_args: Vec<str>,
+}
+
+pub struct ParseResult {
+    pub args: CliArgs,
+    pub error: Option<str>,
+}
+
+pub fn defaults() -> CliArgs {
+    CliArgs {
+        mode: "text",
+        print: false,
+        continue_: false,
+        resume: false,
+        session: Option<str>.None,
+        session_id: Option<str>.None,
+        fork: Option<str>.None,
+        session_dir: Option<str>.None,
+        agent_dir: Option<str>.None,
+        no_session: false,
+        name: Option<str>.None,
+        provider: Option<str>.None,
+        model: Option<str>.None,
+        api_key: Option<str>.None,
+        system_prompt: Option<str>.None,
+        append_system_prompt: [],
+        models: [],
+        no_tools: false,
+        no_builtin_tools: false,
+        tools: Option<str>.None,
+        exclude_tools: Option<str>.None,
+        thinking: Option<str>.None,
+        extensions: [],
+        no_extensions: false,
+        no_mcp: false,
+        skills: [],
+        no_skills: false,
+        prompt_templates: [],
+        no_prompt_templates: false,
+        themes: [],
+        use_theme: Option<str>.None,
+        no_themes: false,
+        no_context_files: false,
+        export: Option<str>.None,
+        list_models: Option<bool>.None,
+        list_models_search: Option<str>.None,
+        verbose: false,
+        tui_mode: Option<str>.None,
+        approve: Option<bool>.None,
+        offline: false,
+        help: false,
+        version: false,
+        messages: [],
+        file_args: [],
+        command: Option<str>.None,
+        command_args: [],
+    }
+}
+
+priv struct FlagValue {
+    pub value: str,
+    pub next: u64,
+    pub error: Option<str>,
+}
+
+priv fn flag_value(args: Vec<str>, index: u64, flag: str) -> FlagValue {
+    let current = args[index].clone()
+    let prefix = "${flag}="
+    if current.starts_with(prefix) {
+        return FlagValue { value: current[prefix.len()..current.len()].clone(), next: index + 1, error: Option<str>.None }
+    }
+    if index + 1 >= args.len() {
+        return FlagValue { value: "", next: args.len(), error: Option<str>.Some("Unknown option: ${flag}") }
+    }
+    FlagValue { value: args[index + 1].clone(), next: index + 2, error: Option<str>.None }
+}
+
+priv fn is_command_name(value: str) -> bool {
+    value == "install" || value == "remove" || value == "uninstall" || value == "update" || value == "list" || value == "config" || value == "auth" || value == "mcp"
+}
+
+priv fn matches_flag(arg: str, flag: str) -> bool {
+    arg == flag || arg.starts_with("${flag}=")
+}
+
+priv fn has_flag_value(arg: str) -> bool {
+    arg.contains("=")
+}
+
+priv fn conflict_error(args: CliArgs) -> Option<str> {
+    if args.session_id.is_some() {
+        let flags = ""
+        if args.session.is_some() { flags = "${flags}--session, " }
+        if args.continue_ { flags = "${flags}--continue, " }
+        if args.resume { flags = "${flags}--resume, " }
+        if flags.len() > 0 {
+            let trimmed = flags[0..flags.len() - 2].clone()
+            return Option<str>.Some("--session-id cannot be combined with ${trimmed}")
+        }
+    }
+    if args.fork.is_some() {
+        let flags = ""
+        if args.session.is_some() { flags = "${flags}--session, " }
+        if args.continue_ { flags = "${flags}--continue, " }
+        if args.resume { flags = "${flags}--resume, " }
+        if args.no_session { flags = "${flags}--no-session, " }
+        if flags.len() > 0 {
+            let trimmed = flags[0..flags.len() - 2].clone()
+            return Option<str>.Some("--fork cannot be combined with ${trimmed}")
+        }
+    }
+    Option<str>.None
+}
+
+priv fn validate_result(args: CliArgs) -> ParseResult {
+    if args.mode != "text" && args.mode != "json" && args.mode != "rpc" {
+        return ParseResult { args: args.clone(), error: Option<str>.Some("Invalid mode \"${args.mode}\". Valid values: text, json, rpc") }
+    }
+    match args.tui_mode.clone() {
+        .Some(value) => {
+            if value != "fullscreen" && value != "regular" {
+                return ParseResult { args: args.clone(), error: Option<str>.Some("Invalid TUI mode \"${value}\". Valid values: regular, fullscreen") }
+            }
+        },
+        .None => (),
+    }
+    match conflict_error(args) {
+        .Some(message) => ParseResult { args: args.clone(), error: Option<str>.Some(message) },
+        .None => ParseResult { args: args.clone(), error: Option<str>.None },
+    }
+}
+
+pub fn parse(argv: Vec<str>) -> ParseResult {
+    let out = defaults()
+    let i: u64 = 0
+    let parse_options = true
+    let error: Option<str> = Option<str>.None
+    while i < argv.len() {
+        let arg = argv[i].clone()
+        if parse_options && arg == "--" {
+            parse_options = false
+            let j = i + 1
+            while j < argv.len() {
+                let rest = argv[j].clone()
+                if rest.starts_with("@") {
+                    out.file_args.push(rest[1..rest.len()].clone())
+                } else {
+                    out.messages.push(rest)
+                }
+                j = j + 1
+            }
+            break
+        }
+        if parse_options && arg == "--help" || parse_options && arg == "-h" {
+            out.help = true
+            i = i + 1
+            continue
+        }
+        if parse_options && arg == "--version" || parse_options && arg == "-v" {
+            out.version = true
+            i = i + 1
+            continue
+        }
+        if parse_options && out.command.is_none() && is_command_name(arg) {
+            out.command = Option<str>.Some(arg.clone())
+            let rest: Vec<str> = []
+            for j in i + 1..argv.len() {
+                rest.push(argv[j].clone())
+            }
+            out.command_args = rest
+            i = argv.len()
+            continue
+        }
+        if !parse_options || arg.len() == 0 || arg.byte(0) != 45 {
+            if arg.starts_with("@") {
+                out.file_args.push(arg[1..arg.len()].clone())
+            } else {
+                out.messages.push(arg.clone())
+            }
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--provider") {
+            let f = flag_value(argv, i, "--provider")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.provider = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--model") {
+            let f = flag_value(argv, i, "--model")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.model = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--api-key") {
+            let f = flag_value(argv, i, "--api-key")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.api_key = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--system-prompt") {
+            let f = flag_value(argv, i, "--system-prompt")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.system_prompt = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--append-system-prompt") {
+            let f = flag_value(argv, i, "--append-system-prompt")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.append_system_prompt.push(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--mode") {
+            if !has_flag_value(arg) && i + 1 >= argv.len() {
+                error = Option<str>.Some("--mode requires text, json, or rpc")
+                i = argv.len()
+                continue
+            }
+            let f = flag_value(argv, i, "--mode")
+            out.mode = f.value.clone()
+            i = f.next
+            continue
+        }
+        if arg == "--print" || arg == "-p" {
+            out.print = true
+            if i + 1 < argv.len() {
+                let next = argv[i + 1].clone()
+                if !next.starts_with("@") && (!next.starts_with("-") || next.starts_with("---")) {
+                    out.messages.push(next)
+                    i = i + 2
+                    continue
+                }
+            }
+            i = i + 1
+            continue
+        }
+        if arg == "--continue" || arg == "-c" {
+            out.continue_ = true
+            i = i + 1
+            continue
+        }
+        if arg == "--resume" || arg == "-r" {
+            out.resume = true
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--session") {
+            let f = flag_value(argv, i, "--session")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.session = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--session-id") {
+            let f = flag_value(argv, i, "--session-id")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.session_id = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--fork") {
+            let f = flag_value(argv, i, "--fork")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.fork = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--session-dir") {
+            let f = flag_value(argv, i, "--session-dir")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.session_dir = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--agent-dir") {
+            let f = flag_value(argv, i, "--agent-dir")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.agent_dir = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if arg == "--no-session" {
+            out.no_session = true
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--name") || matches_flag(arg, "-n") {
+            let flag = if arg == "-n" || arg.starts_with("-n=") { "-n" } else { "--name" }
+            let f = flag_value(argv, i, flag)
+            match f.error {
+                .Some(message) => { error = Option<str>.Some("--name requires a value"); i = f.next; continue },
+                .None => (),
+            }
+            out.name = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--models") {
+            let f = flag_value(argv, i, "--models")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.models.push(f.value.clone())
+            i = f.next
+            continue
+        }
+        if arg == "--no-tools" || arg == "-nt" {
+            out.no_tools = true
+            i = i + 1
+            continue
+        }
+        if arg == "--no-builtin-tools" || arg == "-nbt" {
+            out.no_builtin_tools = true
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--tools") || matches_flag(arg, "-t") {
+            let flag = if arg == "-t" || arg.starts_with("-t=") { "-t" } else { "--tools" }
+            let f = flag_value(argv, i, flag)
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.tools = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--exclude-tools") || matches_flag(arg, "-xt") {
+            let flag = if arg == "-xt" || arg.starts_with("-xt=") { "-xt" } else { "--exclude-tools" }
+            let f = flag_value(argv, i, flag)
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.exclude_tools = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--thinking") {
+            let f = flag_value(argv, i, "--thinking")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.thinking = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--extension") || matches_flag(arg, "-e") {
+            let flag = if arg == "-e" || arg.starts_with("-e=") { "-e" } else { "--extension" }
+            let f = flag_value(argv, i, flag)
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.extensions.push(f.value.clone())
+            i = f.next
+            continue
+        }
+        if arg == "--no-extensions" || arg == "-ne" {
+            out.no_extensions = true
+            i = i + 1
+            continue
+        }
+        if arg == "--no-mcp" {
+            out.no_mcp = true
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--skill") {
+            let f = flag_value(argv, i, "--skill")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.skills.push(f.value.clone())
+            i = f.next
+            continue
+        }
+        if arg == "--no-skills" || arg == "-ns" {
+            out.no_skills = true
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--prompt-template") {
+            let f = flag_value(argv, i, "--prompt-template")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.prompt_templates.push(f.value.clone())
+            i = f.next
+            continue
+        }
+        if arg == "--no-prompt-templates" || arg == "-np" {
+            out.no_prompt_templates = true
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--theme") {
+            let f = flag_value(argv, i, "--theme")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.themes.push(f.value.clone())
+            i = f.next
+            continue
+        }
+        if matches_flag(arg, "--use-theme") {
+            let f = flag_value(argv, i, "--use-theme")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.use_theme = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if arg == "--no-themes" {
+            out.no_themes = true
+            i = i + 1
+            continue
+        }
+        if arg == "--no-context-files" || arg == "-nc" {
+            out.no_context_files = true
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--export") {
+            let f = flag_value(argv, i, "--export")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.export = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if arg == "--list-models" {
+            out.list_models = Option<bool>.Some(true)
+            if i + 1 < argv.len() {
+                let next = argv[i + 1].clone()
+                if next.len() > 0 && next.byte(0) != 45 && !next.starts_with("@") {
+                    out.list_models_search = Option<str>.Some(next.clone())
+                    i = i + 2
+                    continue
+                }
+            }
+            i = i + 1
+            continue
+        }
+        if arg == "--verbose" {
+            out.verbose = true
+            i = i + 1
+            continue
+        }
+        if matches_flag(arg, "--tui-mode") {
+            let f = flag_value(argv, i, "--tui-mode")
+            match f.error {
+                .Some(message) => { error = Option<str>.Some(message); i = f.next; continue },
+                .None => (),
+            }
+            out.tui_mode = Option<str>.Some(f.value.clone())
+            i = f.next
+            continue
+        }
+        if arg == "--approve" || arg == "-a" {
+            out.approve = Option<bool>.Some(true)
+            i = i + 1
+            continue
+        }
+        if arg == "--no-approve" || arg == "-na" {
+            out.approve = Option<bool>.Some(false)
+            i = i + 1
+            continue
+        }
+        if arg == "--offline" {
+            out.offline = true
+            i = i + 1
+            continue
+        }
+        error = Option<str>.Some("Unknown option: ${arg}")
+        i = argv.len()
+    }
+    match error {
+        .Some(message) => ParseResult { args: out, error: Option<str>.Some(message) },
+        .None => validate_result(out),
+    }
+}

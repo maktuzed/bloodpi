@@ -1,0 +1,216 @@
+namespace bloodpi.tests.cli.cli_tests
+
+// Task 15 CLI surface tests. Oracle fixtures and reference goldens are verified
+// via tests/cli/check_cli_gate.py and are never regenerated here.
+
+priv struct TestError {
+    message: str,
+}
+
+priv fn reset_dir(path: str) -> () needs { std.sys.Fs } fails { TestError } {
+    let present = try {
+        bloodpi.core.fs.exists(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "stat ${failed_path}: ${detail}" },
+    }
+    if present {
+        try {
+            bloodpi.core.fs.remove_tree(path)?
+        } catch {
+            bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "remove ${failed_path}: ${detail}" },
+        }
+    }
+    try {
+        bloodpi.core.fs.make_dir_all(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "mkdir ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn write_text_file(path: str, text: str) -> () needs { std.sys.Fs } fails { TestError } {
+    try {
+        bloodpi.core.fs.write_text(path, text)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "write ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn str_vec(values: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for value in values {
+        out.push(value.clone())
+    }
+    out
+}
+
+priv fn parse_args(values: Vec<str>) -> bloodpi.cli.args.ParseResult {
+    bloodpi.cli.args.parse(values)
+}
+
+priv fn make_env(agent_dir: str) -> bloodpi.core.config.Env {
+    let pairs: Vec<str> = []
+    pairs.push("PI_CODING_AGENT_DIR=${agent_dir}")
+    pairs.push("HOME=${agent_dir}")
+    bloodpi.core.config.Env.from_pairs(pairs)
+}
+
+priv fn write_models(agent_dir: str) -> () needs { std.sys.Fs } fails { TestError } {
+    let text = "{\"providers\":{\"mock\":{\"baseUrl\":\"http://127.0.0.1:9/v1\",\"apiKey\":\"test-key\",\"api\":\"openai-completions\",\"models\":[{\"id\":\"mock-chat\",\"name\":\"Mock Chat\",\"input\":[\"text\"],\"reasoning\":true,\"contextWindow\":128000,\"maxTokens\":1024}]}}}\n"
+    try {
+        write_text_file("${agent_dir}/models.json", text)?
+    } catch { TestError { .. } => fail TestError { message: "write models failed" } }
+}
+
+priv fn run_command(program: str, args: Vec<str>) -> bloodpi.core.process.Capture needs { std.sys.Process, std.sys.Env } fails { TestError } {
+    try {
+        bloodpi.core.process.run(program, args, bloodpi.core.process.Options.new())?
+    } catch {
+        bloodpi.core.process.Error { detail, .. } => fail TestError { message: detail.clone() },
+    }
+}
+
+priv fn request(argv: Vec<str>, program: str, cwd: str, env: bloodpi.core.config.Env) -> bloodpi.cli.engine.Request {
+    bodyless_request(program, argv, cwd, env)
+}
+
+priv fn bodyless_request(program: str, argv: Vec<str>, cwd: str, env: bloodpi.core.config.Env) -> bloodpi.cli.engine.Request {
+    bloodpi.cli.engine.Request {
+        program: program.clone(),
+        argv: argv.clone(),
+        cwd: cwd.clone(),
+        env: env.clone(),
+    }
+}
+
+priv fn env_agent(agent_dir: str) -> bloodpi.core.config.Env {
+    make_env(agent_dir)
+}
+
+test "cli args parse flags conflicts and positionals" {
+    let parsed = parse_args(str_vec(["--provider", "mock", "--model", "mock-chat", "--mode", "json", "--print", "--no-session", "--", "-dash prompt"]))
+    assert parsed.error.is_none()
+    assert parsed.args.provider == Option<str>.Some("mock")
+    assert parsed.args.model == Option<str>.Some("mock-chat")
+    assert parsed.args.mode == "json"
+    assert parsed.args.print == true
+    assert parsed.args.no_session == true
+    assert parsed.args.messages.len() == 1u64
+    assert parsed.args.messages[0] == "-dash prompt"
+
+    let missing = parse_args(str_vec(["--provider"]))
+    assert missing.error.is_some()
+    assert (missing.error ?? "") == "Unknown option: --provider"
+    let unknown = parse_args(str_vec(["--definitely-not-a-flag"]))
+    assert (unknown.error ?? "") == "Unknown option: --definitely-not-a-flag"
+    let conflict = parse_args(str_vec(["--session-id", "x", "--resume"]))
+    assert (conflict.error ?? "").contains("--session-id cannot be combined with --resume")
+    let fork_conflict = parse_args(str_vec(["--fork", "x", "--no-session"]))
+    assert (fork_conflict.error ?? "").contains("--fork cannot be combined with --no-session")
+    let bad_mode = parse_args(str_vec(["--tui-mode", "bogus"]))
+    assert (bad_mode.error ?? "").contains("Invalid TUI mode")
+    let files = parse_args(str_vec(["--mode", "rpc", "@note.txt", "hello"]))
+    assert files.error.is_none()
+    assert files.args.file_args.len() == 1u64
+    assert files.args.file_args[0] == "note.txt"
+    assert files.args.messages[0] == "hello"
+    assert bloodpi.cli.engine.version_text("/usr/local/bin/pi") == "1.12.0\n"
+    assert bloodpi.cli.engine.version_text("/tmp/bloodpi") == "bloodpi 0.0.0-p0\n"
+    assert bloodpi.cli.help.text().contains("--no-context-files")
+    assert bloodpi.cli.help.text().contains("--print, -p")
+}
+
+test "cli runtime setup resolves model system sections and tools" {
+    provide { std.sys.Host } {
+        let base = ".blood/cli-tests/runtime"
+        reset_dir(base)?
+        let agent = "${base}/agent"
+        reset_dir(agent)?
+        write_models(agent)?
+        let env = make_env(agent)
+        let parsed = parse_args(str_vec(["--provider", "mock", "--model", "mock-chat:high", "--api-key", "test-key", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files"]))
+        assert parsed.error.is_none()
+        let result = bloodpi.cli.runtime.setup(parsed.args, "${base}/cwd", env)
+        assert result.ok == true
+        let runtime = result.runtime ?? fail TestError { message: "runtime setup returned none" }
+        assert runtime.model.id == "mock-chat"
+        assert runtime.thinking_level == "high"
+        assert runtime.api_key == "test-key"
+        let sys = bloodpi.cli.runtime.system_message_for(runtime, 1000u64)
+        let sys_text = bloodpi.core.json.stringify(sys)
+        assert sys_text.contains("\"role\":\"system\"")
+        assert sys_text.contains("<tools>")
+        assert sys_text.contains("<rules>")
+        assert sys_text.contains("<model>")
+        assert sys_text.contains("Mock Chat")
+        assert sys_text.contains("\"timestamp\":1000")
+
+        let defaults = bloodpi.cli.runtime.selected_tool_names(parsed.args)
+        assert defaults.len() == 4u64
+        assert defaults[0] == "read"
+        assert defaults[3] == "write"
+        let plus = parse_args(str_vec(["--tools", "+codemode"]))
+        let plus_names = bloodpi.cli.runtime.selected_tool_names(plus.args)
+        assert plus_names.len() == 5u64
+        assert plus_names[4] == "codemode"
+        let allow = parse_args(str_vec(["--tools", "read,bash"]))
+        let allow_names = bloodpi.cli.runtime.selected_tool_names(allow.args)
+        assert allow_names.len() == 2u64
+        assert allow_names[0] == "read"
+        assert allow_names[1] == "bash"
+        let exclude = parse_args(str_vec(["--tools", "-bash"]))
+        let exclude_names = bloodpi.cli.runtime.selected_tool_names(exclude.args)
+        assert exclude_names.len() == 3u64
+
+        let unknown = parse_args(str_vec(["--provider", "mock", "--model", "mystery-model", "--api-key", "test-key", "--no-session"]))
+        let unknown_result = bloodpi.cli.runtime.setup(unknown.args, "${base}/cwd", env)
+        assert unknown_result.ok == true
+        assert unknown_result.runtime.is_some()
+        assert (unknown_result.runtime ?? runtime.clone()).startup_stderr.contains("Warning: Model \"mystery-model\" not found for provider \"mock\"")
+    }
+}
+
+test "cli engine help version diagnostics auth and mcp exits" {
+    provide { std.sys.Host } {
+        let base = ".blood/cli-tests/engine"
+        reset_dir(base)?
+        let agent = "${base}/agent"
+        reset_dir(agent)?
+        write_models(agent)?
+        let env = env_agent(agent)
+        let version = bloodpi.cli.engine.run(request(str_vec(["--version"]), "pi", "${base}/cwd", env))
+        assert version.exit_code == 0u8
+        assert version.stdout == "1.12.0\n"
+        let version_bin = bloodpi.cli.engine.run(request(str_vec(["--version"]), "/tmp/bloodpi", "${base}/cwd", env))
+        assert version_bin.stdout == "bloodpi 0.0.0-p0\n"
+        let help = bloodpi.cli.engine.run(request(str_vec(["--help"]), "pi", "${base}/cwd", env))
+        assert help.exit_code == 0u8
+        assert help.stdout.contains("Usage:")
+        assert help.stdout.contains("pi auth print-api-key")
+        let unknown = bloodpi.cli.engine.run(request(str_vec(["--definitely-not-a-flag"]), "pi", "${base}/cwd", env))
+        assert unknown.exit_code == 1u8
+        assert unknown.stderr.contains("Unknown option: --definitely-not-a-flag")
+        let conflict = bloodpi.cli.engine.run(request(str_vec(["--session-id", "x", "--continue"]), "pi", "${base}/cwd", env))
+        assert conflict.exit_code == 1u8
+        assert conflict.stderr.contains("--session-id cannot be combined")
+        let auth = bloodpi.cli.engine.run(request(str_vec(["auth", "check", "--provider", "mock", "--json"]), "pi", "${base}/cwd", env))
+        assert auth.exit_code == 0u8
+        assert auth.stdout.contains("\"status\":\"ready\"")
+        assert auth.stdout.contains("\"authType\":\"api_key\"")
+        let mcp = bloodpi.cli.engine.run(request(str_vec(["mcp", "list", "--json"]), "pi", "${base}/cwd", env))
+        assert mcp.exit_code == 0u8
+        assert mcp.stdout.contains("\"servers\": []")
+        assert mcp.stdout.contains("\"errors\": []")
+        let rpc_file = bloodpi.cli.engine.run(request(str_vec(["--mode", "rpc", "--no-session", "--provider", "mock", "--model", "mock-chat", "--api-key", "test-key", "@x.txt"]), "pi", "${base}/cwd", env))
+        assert rpc_file.exit_code == 1u8
+        assert rpc_file.stderr.contains("@file arguments are not supported in RPC mode")
+    }
+}
+
+test "cli gate validates fixtures frozen contract and rejects shortcuts" {
+    provide { std.sys.Host } {
+        let selftest = run_command("python3", str_vec(["tests/cli/check_cli_gate.py", "--selftest"]))?
+        assert selftest.exit_code == 0
+        let gate = run_command("python3", str_vec(["tests/cli/check_cli_gate.py"]))?
+        assert gate.exit_code == 0
+    }
+}

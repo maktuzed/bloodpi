@@ -1,0 +1,2486 @@
+{
+  "schema": 1,
+  "provenance": {
+    "corpus_id": "bloodpi-pi-1.12.0-v1",
+    "oracle_pi_bin": "/nix/store/lnb025c9cw3w19b185gga4yk4n0cix4y-pi-1.12.0/bin/pi",
+    "oracle_pi_sha256": "20327a3f0199a9f58c723e2eba1d9973fe2b1da0394b327e006539bfc1fc2eb5",
+    "generation": "python3 tests/rpc/capture_reference.py",
+    "normalization": "sandbox/port/session/uuid/timestamp/id placeholders; LF JSON records"
+  },
+  "commands": [
+    {
+      "id": "1",
+      "type": "get_state"
+    },
+    {
+      "id": "2",
+      "type": "set_session_name",
+      "name": "My Session"
+    },
+    {
+      "id": "3",
+      "type": "get_state"
+    },
+    {
+      "id": "4",
+      "type": "prompt",
+      "message": "Say hello"
+    },
+    {
+      "id": "5",
+      "type": "get_state"
+    },
+    {
+      "id": "6",
+      "type": "get_messages"
+    },
+    {
+      "id": "7",
+      "type": "get_last_assistant_text"
+    },
+    {
+      "id": "8",
+      "type": "get_session_stats"
+    },
+    {
+      "id": "9",
+      "type": "get_entries"
+    },
+    {
+      "id": "10",
+      "type": "get_tree"
+    },
+    {
+      "id": "11",
+      "type": "get_fork_messages"
+    },
+    {
+      "id": "12",
+      "type": "bash",
+      "command": "printf hi"
+    },
+    {
+      "id": "13",
+      "type": "get_messages"
+    },
+    {
+      "id": "14",
+      "type": "new_session"
+    },
+    {
+      "id": "15",
+      "type": "get_state"
+    },
+    {
+      "id": "16",
+      "type": "switch_session",
+      "sessionPath": "<ORIGINAL_SESSION_FILE>"
+    },
+    {
+      "id": "17",
+      "type": "get_state"
+    },
+    {
+      "id": "18",
+      "type": "fork",
+      "entryId": "<USER_ENTRY_ID>"
+    },
+    {
+      "id": "19",
+      "type": "get_state"
+    },
+    {
+      "id": "20",
+      "type": "clone"
+    },
+    {
+      "id": "21",
+      "type": "get_state"
+    },
+    {
+      "id": "22",
+      "type": "steer",
+      "message": "steer me"
+    },
+    {
+      "id": "23",
+      "type": "follow_up",
+      "message": "follow me"
+    },
+    {
+      "id": "24",
+      "type": "get_state"
+    },
+    {
+      "id": "25",
+      "type": "clear_queue"
+    },
+    {
+      "id": "26",
+      "type": "abort"
+    },
+    {
+      "id": "27",
+      "type": "bogus"
+    },
+    {
+      "id": "28",
+      "type": "get_entries",
+      "since": "nope"
+    },
+    {
+      "id": "29",
+      "type": "compact"
+    }
+  ],
+  "responses": [
+    {
+      "id": "1",
+      "type": "response",
+      "command": "get_state",
+      "success": true,
+      "data": {
+        "model": {
+          "id": "mock-chat",
+          "name": "Mock Chat",
+          "provider": "mock",
+          "baseUrl": "http://127.0.0.1:<PORT>/v1",
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "api": "openai-completions",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 1024
+        },
+        "thinkingLevel": "off",
+        "isStreaming": false,
+        "isCompacting": false,
+        "steeringMode": "one-at-a-time",
+        "followUpMode": "one-at-a-time",
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_0>",
+        "autoCompactionEnabled": true,
+        "messageCount": 0,
+        "pendingMessageCount": 0
+      }
+    },
+    {
+      "id": "2",
+      "type": "response",
+      "command": "set_session_name",
+      "success": true
+    },
+    {
+      "id": "3",
+      "type": "response",
+      "command": "get_state",
+      "success": true,
+      "data": {
+        "model": {
+          "id": "mock-chat",
+          "name": "Mock Chat",
+          "provider": "mock",
+          "baseUrl": "http://127.0.0.1:<PORT>/v1",
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "api": "openai-completions",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 1024
+        },
+        "thinkingLevel": "off",
+        "isStreaming": false,
+        "isCompacting": false,
+        "steeringMode": "one-at-a-time",
+        "followUpMode": "one-at-a-time",
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_0>",
+        "sessionName": "My Session",
+        "autoCompactionEnabled": true,
+        "messageCount": 0,
+        "pendingMessageCount": 0
+      }
+    },
+    {
+      "id": "4",
+      "type": "response",
+      "command": "prompt",
+      "success": true,
+      "data": {
+        "disposition": "started"
+      }
+    },
+    {
+      "id": "5",
+      "type": "response",
+      "command": "get_state",
+      "success": true,
+      "data": {
+        "model": {
+          "id": "mock-chat",
+          "name": "Mock Chat",
+          "provider": "mock",
+          "baseUrl": "http://127.0.0.1:<PORT>/v1",
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "api": "openai-completions",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 1024
+        },
+        "thinkingLevel": "off",
+        "isStreaming": false,
+        "isCompacting": false,
+        "steeringMode": "one-at-a-time",
+        "followUpMode": "one-at-a-time",
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_0>",
+        "sessionName": "My Session",
+        "autoCompactionEnabled": true,
+        "messageCount": 3,
+        "pendingMessageCount": 0
+      }
+    },
+    {
+      "id": "6",
+      "type": "response",
+      "command": "get_messages",
+      "success": true,
+      "data": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "",
+            "sections": {
+              "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+              "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+              "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+              "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <PI_PACKAGE_DIR>/README.md\n- Additional docs: <PI_PACKAGE_DIR>/docs\n- Examples: <PI_PACKAGE_DIR>/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+              "model": "<model>\nYou are powered by the model Mock Chat (id: mock-chat, provider: mock).\n</model>",
+              "cwd": "<cwd>\n<D>/cwd\n</cwd>"
+            },
+            "timestamp": "<TIME>",
+            "toolsAdded": [
+              {
+                "name": "read",
+                "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to read (relative or absolute)"
+                    },
+                    "offset": {
+                      "type": "number",
+                      "description": "Line number to start reading from (1-indexed)"
+                    },
+                    "limit": {
+                      "type": "number",
+                      "description": "Maximum number of lines to read"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "bash",
+                "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "command"
+                  ],
+                  "properties": {
+                    "command": {
+                      "type": "string",
+                      "description": "Shell command to execute"
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Timeout in seconds (optional, no default timeout)"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "edit",
+                "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "edits"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to edit (relative or absolute)"
+                    },
+                    "edits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "oldText",
+                          "newText"
+                        ],
+                        "properties": {
+                          "oldText": {
+                            "type": "string",
+                            "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                          },
+                          "newText": {
+                            "type": "string",
+                            "description": "Replacement text for this targeted edit."
+                          }
+                        }
+                      },
+                      "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "write",
+                "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to write (relative or absolute)"
+                    },
+                    "content": {
+                      "type": "string",
+                      "description": "Content to write to the file"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Say hello"
+              }
+            ],
+            "timestamp": "<TIME>"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hello"
+              }
+            ],
+            "api": "openai-completions",
+            "provider": "mock",
+            "model": "mock-chat",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0,
+                "totalFromProvider": false
+              }
+            },
+            "stopReason": "stop",
+            "timestamp": "<TIME>",
+            "responseId": "chatcmpl-mock",
+            "rawStopReason": "stop",
+            "durationMs": "<TIME>",
+            "thinkingLevel": "off"
+          }
+        ]
+      }
+    },
+    {
+      "id": "7",
+      "type": "response",
+      "command": "get_last_assistant_text",
+      "success": true,
+      "data": {
+        "text": "Hello"
+      }
+    },
+    {
+      "id": "8",
+      "type": "response",
+      "command": "get_session_stats",
+      "success": true,
+      "data": {
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_0>",
+        "userMessages": 1,
+        "assistantMessages": 1,
+        "toolCalls": 0,
+        "toolResults": 0,
+        "totalMessages": 3,
+        "tokens": {
+          "input": 12,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 13
+        },
+        "cost": 0,
+        "contextUsage": {
+          "tokens": 13,
+          "contextWindow": 128000,
+          "percent": 0.01015625
+        }
+      }
+    },
+    {
+      "id": "9",
+      "type": "response",
+      "command": "get_entries",
+      "success": true,
+      "data": {
+        "entries": [
+          {
+            "type": "model_change",
+            "id": "<ID_0>",
+            "parentId": null,
+            "timestamp": "<TIME>",
+            "provider": "mock",
+            "modelId": "mock-chat"
+          },
+          {
+            "type": "thinking_level_change",
+            "id": "<ID_1>",
+            "parentId": "<ID_0>",
+            "timestamp": "<TIME>",
+            "thinkingLevel": "off"
+          },
+          {
+            "type": "session_info",
+            "id": "<ID_2>",
+            "parentId": "<ID_1>",
+            "timestamp": "<TIME>",
+            "name": "My Session"
+          },
+          {
+            "type": "message",
+            "id": "<ID_3>",
+            "parentId": "<ID_2>",
+            "timestamp": "<TIME>",
+            "message": {
+              "role": "system",
+              "content": "",
+              "sections": {
+                "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+                "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+                "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+                "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <PI_PACKAGE_DIR>/README.md\n- Additional docs: <PI_PACKAGE_DIR>/docs\n- Examples: <PI_PACKAGE_DIR>/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+                "model": "<model>\nYou are powered by the model Mock Chat (id: mock-chat, provider: mock).\n</model>",
+                "cwd": "<cwd>\n<D>/cwd\n</cwd>"
+              },
+              "timestamp": "<TIME>",
+              "toolsAdded": [
+                {
+                  "name": "read",
+                  "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+                  "parameters": {
+                    "type": "object",
+                    "required": [
+                      "path"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "description": "Path to the file to read (relative or absolute)"
+                      },
+                      "offset": {
+                        "type": "number",
+                        "description": "Line number to start reading from (1-indexed)"
+                      },
+                      "limit": {
+                        "type": "number",
+                        "description": "Maximum number of lines to read"
+                      }
+                    }
+                  },
+                  "constrainedSampling": {
+                    "type": "json_schema",
+                    "strict": "prefer"
+                  }
+                },
+                {
+                  "name": "bash",
+                  "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+                  "parameters": {
+                    "type": "object",
+                    "required": [
+                      "command"
+                    ],
+                    "properties": {
+                      "command": {
+                        "type": "string",
+                        "description": "Shell command to execute"
+                      },
+                      "timeout": {
+                        "type": "number",
+                        "description": "Timeout in seconds (optional, no default timeout)"
+                      }
+                    }
+                  },
+                  "constrainedSampling": {
+                    "type": "json_schema",
+                    "strict": "prefer"
+                  }
+                },
+                {
+                  "name": "edit",
+                  "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+                  "parameters": {
+                    "type": "object",
+                    "required": [
+                      "path",
+                      "edits"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "description": "Path to the file to edit (relative or absolute)"
+                      },
+                      "edits": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "oldText",
+                            "newText"
+                          ],
+                          "properties": {
+                            "oldText": {
+                              "type": "string",
+                              "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                            },
+                            "newText": {
+                              "type": "string",
+                              "description": "Replacement text for this targeted edit."
+                            }
+                          }
+                        },
+                        "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                      }
+                    }
+                  },
+                  "constrainedSampling": {
+                    "type": "json_schema",
+                    "strict": "prefer"
+                  }
+                },
+                {
+                  "name": "write",
+                  "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+                  "parameters": {
+                    "type": "object",
+                    "required": [
+                      "path",
+                      "content"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "description": "Path to the file to write (relative or absolute)"
+                      },
+                      "content": {
+                        "type": "string",
+                        "description": "Content to write to the file"
+                      }
+                    }
+                  },
+                  "constrainedSampling": {
+                    "type": "json_schema",
+                    "strict": "prefer"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "message",
+            "id": "<ID_4>",
+            "parentId": "<ID_3>",
+            "timestamp": "<TIME>",
+            "message": {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Say hello"
+                }
+              ],
+              "timestamp": "<TIME>"
+            }
+          },
+          {
+            "type": "message",
+            "id": "<ID_5>",
+            "parentId": "<ID_4>",
+            "timestamp": "<TIME>",
+            "message": {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Hello"
+                }
+              ],
+              "api": "openai-completions",
+              "provider": "mock",
+              "model": "mock-chat",
+              "usage": {
+                "input": 12,
+                "output": 1,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "reasoning": 0,
+                "totalTokens": 13,
+                "cost": {
+                  "input": 0,
+                  "output": 0,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "total": 0,
+                  "totalFromProvider": false
+                }
+              },
+              "stopReason": "stop",
+              "timestamp": "<TIME>",
+              "responseId": "chatcmpl-mock",
+              "rawStopReason": "stop",
+              "durationMs": "<TIME>",
+              "thinkingLevel": "off"
+            }
+          }
+        ],
+        "leafId": "<ID_5>"
+      }
+    },
+    {
+      "id": "10",
+      "type": "response",
+      "command": "get_tree",
+      "success": true,
+      "data": {
+        "tree": [
+          {
+            "entry": {
+              "type": "model_change",
+              "id": "<ID_0>",
+              "parentId": null,
+              "timestamp": "<TIME>",
+              "provider": "mock",
+              "modelId": "mock-chat"
+            },
+            "children": [
+              {
+                "entry": {
+                  "type": "thinking_level_change",
+                  "id": "<ID_1>",
+                  "parentId": "<ID_0>",
+                  "timestamp": "<TIME>",
+                  "thinkingLevel": "off"
+                },
+                "children": [
+                  {
+                    "entry": {
+                      "type": "session_info",
+                      "id": "<ID_2>",
+                      "parentId": "<ID_1>",
+                      "timestamp": "<TIME>",
+                      "name": "My Session"
+                    },
+                    "children": [
+                      {
+                        "entry": {
+                          "type": "message",
+                          "id": "<ID_3>",
+                          "parentId": "<ID_2>",
+                          "timestamp": "<TIME>",
+                          "message": {
+                            "role": "system",
+                            "content": "",
+                            "sections": {
+                              "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+                              "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+                              "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+                              "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <PI_PACKAGE_DIR>/README.md\n- Additional docs: <PI_PACKAGE_DIR>/docs\n- Examples: <PI_PACKAGE_DIR>/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+                              "model": "<model>\nYou are powered by the model Mock Chat (id: mock-chat, provider: mock).\n</model>",
+                              "cwd": "<cwd>\n<D>/cwd\n</cwd>"
+                            },
+                            "timestamp": "<TIME>",
+                            "toolsAdded": [
+                              {
+                                "name": "read",
+                                "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+                                "parameters": {
+                                  "type": "object",
+                                  "required": [
+                                    "path"
+                                  ],
+                                  "properties": {
+                                    "path": {
+                                      "type": "string",
+                                      "description": "Path to the file to read (relative or absolute)"
+                                    },
+                                    "offset": {
+                                      "type": "number",
+                                      "description": "Line number to start reading from (1-indexed)"
+                                    },
+                                    "limit": {
+                                      "type": "number",
+                                      "description": "Maximum number of lines to read"
+                                    }
+                                  }
+                                },
+                                "constrainedSampling": {
+                                  "type": "json_schema",
+                                  "strict": "prefer"
+                                }
+                              },
+                              {
+                                "name": "bash",
+                                "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+                                "parameters": {
+                                  "type": "object",
+                                  "required": [
+                                    "command"
+                                  ],
+                                  "properties": {
+                                    "command": {
+                                      "type": "string",
+                                      "description": "Shell command to execute"
+                                    },
+                                    "timeout": {
+                                      "type": "number",
+                                      "description": "Timeout in seconds (optional, no default timeout)"
+                                    }
+                                  }
+                                },
+                                "constrainedSampling": {
+                                  "type": "json_schema",
+                                  "strict": "prefer"
+                                }
+                              },
+                              {
+                                "name": "edit",
+                                "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+                                "parameters": {
+                                  "type": "object",
+                                  "required": [
+                                    "path",
+                                    "edits"
+                                  ],
+                                  "properties": {
+                                    "path": {
+                                      "type": "string",
+                                      "description": "Path to the file to edit (relative or absolute)"
+                                    },
+                                    "edits": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "required": [
+                                          "oldText",
+                                          "newText"
+                                        ],
+                                        "properties": {
+                                          "oldText": {
+                                            "type": "string",
+                                            "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                                          },
+                                          "newText": {
+                                            "type": "string",
+                                            "description": "Replacement text for this targeted edit."
+                                          }
+                                        }
+                                      },
+                                      "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                                    }
+                                  }
+                                },
+                                "constrainedSampling": {
+                                  "type": "json_schema",
+                                  "strict": "prefer"
+                                }
+                              },
+                              {
+                                "name": "write",
+                                "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+                                "parameters": {
+                                  "type": "object",
+                                  "required": [
+                                    "path",
+                                    "content"
+                                  ],
+                                  "properties": {
+                                    "path": {
+                                      "type": "string",
+                                      "description": "Path to the file to write (relative or absolute)"
+                                    },
+                                    "content": {
+                                      "type": "string",
+                                      "description": "Content to write to the file"
+                                    }
+                                  }
+                                },
+                                "constrainedSampling": {
+                                  "type": "json_schema",
+                                  "strict": "prefer"
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        "children": [
+                          {
+                            "entry": {
+                              "type": "message",
+                              "id": "<ID_4>",
+                              "parentId": "<ID_3>",
+                              "timestamp": "<TIME>",
+                              "message": {
+                                "role": "user",
+                                "content": [
+                                  {
+                                    "type": "text",
+                                    "text": "Say hello"
+                                  }
+                                ],
+                                "timestamp": "<TIME>"
+                              }
+                            },
+                            "children": [
+                              {
+                                "entry": {
+                                  "type": "message",
+                                  "id": "<ID_5>",
+                                  "parentId": "<ID_4>",
+                                  "timestamp": "<TIME>",
+                                  "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                      {
+                                        "type": "text",
+                                        "text": "Hello"
+                                      }
+                                    ],
+                                    "api": "openai-completions",
+                                    "provider": "mock",
+                                    "model": "mock-chat",
+                                    "usage": {
+                                      "input": 12,
+                                      "output": 1,
+                                      "cacheRead": 0,
+                                      "cacheWrite": 0,
+                                      "reasoning": 0,
+                                      "totalTokens": 13,
+                                      "cost": {
+                                        "input": 0,
+                                        "output": 0,
+                                        "cacheRead": 0,
+                                        "cacheWrite": 0,
+                                        "total": 0,
+                                        "totalFromProvider": false
+                                      }
+                                    },
+                                    "stopReason": "stop",
+                                    "timestamp": "<TIME>",
+                                    "responseId": "chatcmpl-mock",
+                                    "rawStopReason": "stop",
+                                    "durationMs": "<TIME>",
+                                    "thinkingLevel": "off"
+                                  }
+                                },
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "leafId": "<ID_5>"
+      }
+    },
+    {
+      "id": "11",
+      "type": "response",
+      "command": "get_fork_messages",
+      "success": true,
+      "data": {
+        "messages": [
+          {
+            "entryId": "<ID_4>",
+            "text": "Say hello"
+          }
+        ]
+      }
+    },
+    {
+      "id": "12",
+      "type": "response",
+      "command": "bash",
+      "success": true,
+      "data": {
+        "output": "hi",
+        "exitCode": 0,
+        "cancelled": false,
+        "truncated": false
+      }
+    },
+    {
+      "id": "13",
+      "type": "response",
+      "command": "get_messages",
+      "success": true,
+      "data": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "",
+            "sections": {
+              "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+              "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+              "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+              "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <PI_PACKAGE_DIR>/README.md\n- Additional docs: <PI_PACKAGE_DIR>/docs\n- Examples: <PI_PACKAGE_DIR>/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+              "model": "<model>\nYou are powered by the model Mock Chat (id: mock-chat, provider: mock).\n</model>",
+              "cwd": "<cwd>\n<D>/cwd\n</cwd>"
+            },
+            "timestamp": "<TIME>",
+            "toolsAdded": [
+              {
+                "name": "read",
+                "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to read (relative or absolute)"
+                    },
+                    "offset": {
+                      "type": "number",
+                      "description": "Line number to start reading from (1-indexed)"
+                    },
+                    "limit": {
+                      "type": "number",
+                      "description": "Maximum number of lines to read"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "bash",
+                "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "command"
+                  ],
+                  "properties": {
+                    "command": {
+                      "type": "string",
+                      "description": "Shell command to execute"
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Timeout in seconds (optional, no default timeout)"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "edit",
+                "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "edits"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to edit (relative or absolute)"
+                    },
+                    "edits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "oldText",
+                          "newText"
+                        ],
+                        "properties": {
+                          "oldText": {
+                            "type": "string",
+                            "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                          },
+                          "newText": {
+                            "type": "string",
+                            "description": "Replacement text for this targeted edit."
+                          }
+                        }
+                      },
+                      "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "write",
+                "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to write (relative or absolute)"
+                    },
+                    "content": {
+                      "type": "string",
+                      "description": "Content to write to the file"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Say hello"
+              }
+            ],
+            "timestamp": "<TIME>"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hello"
+              }
+            ],
+            "api": "openai-completions",
+            "provider": "mock",
+            "model": "mock-chat",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0,
+                "totalFromProvider": false
+              }
+            },
+            "stopReason": "stop",
+            "timestamp": "<TIME>",
+            "responseId": "chatcmpl-mock",
+            "rawStopReason": "stop",
+            "durationMs": "<TIME>",
+            "thinkingLevel": "off"
+          },
+          {
+            "role": "bashExecution",
+            "command": "printf hi",
+            "output": "hi",
+            "exitCode": 0,
+            "cancelled": false,
+            "truncated": false,
+            "timestamp": "<TIME>"
+          }
+        ]
+      }
+    },
+    {
+      "id": "14",
+      "type": "response",
+      "command": "new_session",
+      "success": true,
+      "data": {
+        "cancelled": false
+      }
+    },
+    {
+      "id": "15",
+      "type": "response",
+      "command": "get_state",
+      "success": true,
+      "data": {
+        "model": {
+          "id": "mock-chat",
+          "name": "Mock Chat",
+          "provider": "mock",
+          "baseUrl": "http://127.0.0.1:<PORT>/v1",
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "api": "openai-completions",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 1024
+        },
+        "thinkingLevel": "off",
+        "isStreaming": false,
+        "isCompacting": false,
+        "steeringMode": "one-at-a-time",
+        "followUpMode": "one-at-a-time",
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_1>",
+        "autoCompactionEnabled": true,
+        "messageCount": 0,
+        "pendingMessageCount": 0
+      }
+    },
+    {
+      "id": "16",
+      "type": "response",
+      "command": "switch_session",
+      "success": true,
+      "data": {
+        "cancelled": false
+      }
+    },
+    {
+      "id": "17",
+      "type": "response",
+      "command": "get_state",
+      "success": true,
+      "data": {
+        "model": {
+          "id": "mock-chat",
+          "name": "Mock Chat",
+          "provider": "mock",
+          "baseUrl": "http://127.0.0.1:<PORT>/v1",
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "api": "openai-completions",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 1024
+        },
+        "thinkingLevel": "off",
+        "isStreaming": false,
+        "isCompacting": false,
+        "steeringMode": "one-at-a-time",
+        "followUpMode": "one-at-a-time",
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_0>",
+        "sessionName": "My Session",
+        "autoCompactionEnabled": true,
+        "messageCount": 4,
+        "pendingMessageCount": 0
+      }
+    },
+    {
+      "id": "18",
+      "type": "response",
+      "command": "fork",
+      "success": true,
+      "data": {
+        "text": "Say hello",
+        "cancelled": false
+      }
+    },
+    {
+      "id": "19",
+      "type": "response",
+      "command": "get_state",
+      "success": true,
+      "data": {
+        "model": {
+          "id": "mock-chat",
+          "name": "Mock Chat",
+          "provider": "mock",
+          "baseUrl": "http://127.0.0.1:<PORT>/v1",
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "api": "openai-completions",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 1024
+        },
+        "thinkingLevel": "off",
+        "isStreaming": false,
+        "isCompacting": false,
+        "steeringMode": "one-at-a-time",
+        "followUpMode": "one-at-a-time",
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_2>",
+        "sessionName": "My Session",
+        "autoCompactionEnabled": true,
+        "messageCount": 1,
+        "pendingMessageCount": 0
+      }
+    },
+    {
+      "id": "20",
+      "type": "response",
+      "command": "clone",
+      "success": false,
+      "error": "This session has not been saved yet. Send a message before cloning or forking it."
+    },
+    {
+      "id": "21",
+      "type": "response",
+      "command": "get_state",
+      "success": true,
+      "data": {
+        "model": {
+          "id": "mock-chat",
+          "name": "Mock Chat",
+          "provider": "mock",
+          "baseUrl": "http://127.0.0.1:<PORT>/v1",
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "api": "openai-completions",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 1024
+        },
+        "thinkingLevel": "off",
+        "isStreaming": false,
+        "isCompacting": false,
+        "steeringMode": "one-at-a-time",
+        "followUpMode": "one-at-a-time",
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_2>",
+        "sessionName": "My Session",
+        "autoCompactionEnabled": true,
+        "messageCount": 1,
+        "pendingMessageCount": 0
+      }
+    },
+    {
+      "id": "22",
+      "type": "response",
+      "command": "steer",
+      "success": true,
+      "data": {
+        "disposition": "queued"
+      }
+    },
+    {
+      "id": "23",
+      "type": "response",
+      "command": "follow_up",
+      "success": true,
+      "data": {
+        "disposition": "queued"
+      }
+    },
+    {
+      "id": "24",
+      "type": "response",
+      "command": "get_state",
+      "success": true,
+      "data": {
+        "model": {
+          "id": "mock-chat",
+          "name": "Mock Chat",
+          "provider": "mock",
+          "baseUrl": "http://127.0.0.1:<PORT>/v1",
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "api": "openai-completions",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 1024
+        },
+        "thinkingLevel": "off",
+        "isStreaming": false,
+        "isCompacting": false,
+        "steeringMode": "one-at-a-time",
+        "followUpMode": "one-at-a-time",
+        "sessionFile": "<D>/sessions/<SESSION_FILE>",
+        "sessionId": "<UUID_2>",
+        "sessionName": "My Session",
+        "autoCompactionEnabled": true,
+        "messageCount": 1,
+        "pendingMessageCount": 2
+      }
+    },
+    {
+      "id": "25",
+      "type": "response",
+      "command": "clear_queue",
+      "success": true,
+      "data": {
+        "steering": [
+          "steer me"
+        ],
+        "followUp": [
+          "follow me"
+        ]
+      }
+    },
+    {
+      "id": "26",
+      "type": "response",
+      "command": "abort",
+      "success": true
+    },
+    {
+      "id": "27",
+      "type": "response",
+      "command": "bogus",
+      "success": false,
+      "error": "Unknown command: bogus"
+    },
+    {
+      "id": "28",
+      "type": "response",
+      "command": "get_entries",
+      "success": false,
+      "error": "Entry not found: nope"
+    },
+    {
+      "id": "29",
+      "type": "response",
+      "command": "compact",
+      "success": false,
+      "error": "Nothing to compact (session too small)"
+    }
+  ],
+  "events": [
+    {
+      "type": "session_info_changed",
+      "name": "My Session"
+    },
+    {
+      "type": "agent_start"
+    },
+    {
+      "type": "turn_start"
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "system",
+        "content": "",
+        "sections": {
+          "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+          "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+          "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+          "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <PI_PACKAGE_DIR>/README.md\n- Additional docs: <PI_PACKAGE_DIR>/docs\n- Examples: <PI_PACKAGE_DIR>/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+          "model": "<model>\nYou are powered by the model Mock Chat (id: mock-chat, provider: mock).\n</model>",
+          "cwd": "<cwd>\n<D>/cwd\n</cwd>"
+        },
+        "timestamp": "<TIME>",
+        "toolsAdded": [
+          {
+            "name": "read",
+            "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+            "parameters": {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Path to the file to read (relative or absolute)"
+                },
+                "offset": {
+                  "type": "number",
+                  "description": "Line number to start reading from (1-indexed)"
+                },
+                "limit": {
+                  "type": "number",
+                  "description": "Maximum number of lines to read"
+                }
+              }
+            },
+            "constrainedSampling": {
+              "type": "json_schema",
+              "strict": "prefer"
+            }
+          },
+          {
+            "name": "bash",
+            "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+            "parameters": {
+              "type": "object",
+              "required": [
+                "command"
+              ],
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "description": "Shell command to execute"
+                },
+                "timeout": {
+                  "type": "number",
+                  "description": "Timeout in seconds (optional, no default timeout)"
+                }
+              }
+            },
+            "constrainedSampling": {
+              "type": "json_schema",
+              "strict": "prefer"
+            }
+          },
+          {
+            "name": "edit",
+            "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+            "parameters": {
+              "type": "object",
+              "required": [
+                "path",
+                "edits"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Path to the file to edit (relative or absolute)"
+                },
+                "edits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "oldText",
+                      "newText"
+                    ],
+                    "properties": {
+                      "oldText": {
+                        "type": "string",
+                        "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                      },
+                      "newText": {
+                        "type": "string",
+                        "description": "Replacement text for this targeted edit."
+                      }
+                    }
+                  },
+                  "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                }
+              }
+            },
+            "constrainedSampling": {
+              "type": "json_schema",
+              "strict": "prefer"
+            }
+          },
+          {
+            "name": "write",
+            "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+            "parameters": {
+              "type": "object",
+              "required": [
+                "path",
+                "content"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Path to the file to write (relative or absolute)"
+                },
+                "content": {
+                  "type": "string",
+                  "description": "Content to write to the file"
+                }
+              }
+            },
+            "constrainedSampling": {
+              "type": "json_schema",
+              "strict": "prefer"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "system",
+        "content": "",
+        "sections": {
+          "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+          "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+          "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+          "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <PI_PACKAGE_DIR>/README.md\n- Additional docs: <PI_PACKAGE_DIR>/docs\n- Examples: <PI_PACKAGE_DIR>/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+          "model": "<model>\nYou are powered by the model Mock Chat (id: mock-chat, provider: mock).\n</model>",
+          "cwd": "<cwd>\n<D>/cwd\n</cwd>"
+        },
+        "timestamp": "<TIME>",
+        "toolsAdded": [
+          {
+            "name": "read",
+            "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+            "parameters": {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Path to the file to read (relative or absolute)"
+                },
+                "offset": {
+                  "type": "number",
+                  "description": "Line number to start reading from (1-indexed)"
+                },
+                "limit": {
+                  "type": "number",
+                  "description": "Maximum number of lines to read"
+                }
+              }
+            },
+            "constrainedSampling": {
+              "type": "json_schema",
+              "strict": "prefer"
+            }
+          },
+          {
+            "name": "bash",
+            "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+            "parameters": {
+              "type": "object",
+              "required": [
+                "command"
+              ],
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "description": "Shell command to execute"
+                },
+                "timeout": {
+                  "type": "number",
+                  "description": "Timeout in seconds (optional, no default timeout)"
+                }
+              }
+            },
+            "constrainedSampling": {
+              "type": "json_schema",
+              "strict": "prefer"
+            }
+          },
+          {
+            "name": "edit",
+            "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+            "parameters": {
+              "type": "object",
+              "required": [
+                "path",
+                "edits"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Path to the file to edit (relative or absolute)"
+                },
+                "edits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "oldText",
+                      "newText"
+                    ],
+                    "properties": {
+                      "oldText": {
+                        "type": "string",
+                        "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                      },
+                      "newText": {
+                        "type": "string",
+                        "description": "Replacement text for this targeted edit."
+                      }
+                    }
+                  },
+                  "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                }
+              }
+            },
+            "constrainedSampling": {
+              "type": "json_schema",
+              "strict": "prefer"
+            }
+          },
+          {
+            "name": "write",
+            "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+            "parameters": {
+              "type": "object",
+              "required": [
+                "path",
+                "content"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Path to the file to write (relative or absolute)"
+                },
+                "content": {
+                  "type": "string",
+                  "description": "Content to write to the file"
+                }
+              }
+            },
+            "constrainedSampling": {
+              "type": "json_schema",
+              "strict": "prefer"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Say hello"
+          }
+        ],
+        "timestamp": "<TIME>"
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Say hello"
+          }
+        ],
+        "timestamp": "<TIME>"
+      }
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "mock",
+        "model": "mock-chat",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "timestamp": "<TIME>"
+      }
+    },
+    {
+      "type": "message_update",
+      "usage": {
+        "input": 12,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 13,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      },
+      "assistantMessageEvent": {
+        "type": "text_start",
+        "contentIndex": 0
+      }
+    },
+    {
+      "type": "message_update",
+      "usage": {
+        "input": 12,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 13,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      },
+      "assistantMessageEvent": {
+        "type": "text_delta",
+        "contentIndex": 0,
+        "delta": "Hello"
+      }
+    },
+    {
+      "type": "message_update",
+      "usage": {
+        "input": 12,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 13,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      },
+      "assistantMessageEvent": {
+        "type": "text_end",
+        "contentIndex": 0,
+        "content": "Hello"
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello"
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "mock",
+        "model": "mock-chat",
+        "usage": {
+          "input": 12,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 13,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "stop",
+        "timestamp": "<TIME>",
+        "responseId": "chatcmpl-mock",
+        "rawStopReason": "stop",
+        "durationMs": "<TIME>",
+        "thinkingLevel": "off"
+      }
+    },
+    {
+      "type": "turn_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello"
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "mock",
+        "model": "mock-chat",
+        "usage": {
+          "input": 12,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 13,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "stop",
+        "timestamp": "<TIME>",
+        "responseId": "chatcmpl-mock",
+        "rawStopReason": "stop",
+        "durationMs": "<TIME>",
+        "thinkingLevel": "off"
+      },
+      "toolResults": []
+    },
+    {
+      "type": "agent_end",
+      "messages": [
+        {
+          "role": "system",
+          "content": "",
+          "sections": {
+            "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+            "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+            "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+            "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <PI_PACKAGE_DIR>/README.md\n- Additional docs: <PI_PACKAGE_DIR>/docs\n- Examples: <PI_PACKAGE_DIR>/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+            "model": "<model>\nYou are powered by the model Mock Chat (id: mock-chat, provider: mock).\n</model>",
+            "cwd": "<cwd>\n<D>/cwd\n</cwd>"
+          },
+          "timestamp": "<TIME>",
+          "toolsAdded": [
+            {
+              "name": "read",
+              "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+              "parameters": {
+                "type": "object",
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Path to the file to read (relative or absolute)"
+                  },
+                  "offset": {
+                    "type": "number",
+                    "description": "Line number to start reading from (1-indexed)"
+                  },
+                  "limit": {
+                    "type": "number",
+                    "description": "Maximum number of lines to read"
+                  }
+                }
+              },
+              "constrainedSampling": {
+                "type": "json_schema",
+                "strict": "prefer"
+              }
+            },
+            {
+              "name": "bash",
+              "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+              "parameters": {
+                "type": "object",
+                "required": [
+                  "command"
+                ],
+                "properties": {
+                  "command": {
+                    "type": "string",
+                    "description": "Shell command to execute"
+                  },
+                  "timeout": {
+                    "type": "number",
+                    "description": "Timeout in seconds (optional, no default timeout)"
+                  }
+                }
+              },
+              "constrainedSampling": {
+                "type": "json_schema",
+                "strict": "prefer"
+              }
+            },
+            {
+              "name": "edit",
+              "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+              "parameters": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "edits"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Path to the file to edit (relative or absolute)"
+                  },
+                  "edits": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "oldText",
+                        "newText"
+                      ],
+                      "properties": {
+                        "oldText": {
+                          "type": "string",
+                          "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                        },
+                        "newText": {
+                          "type": "string",
+                          "description": "Replacement text for this targeted edit."
+                        }
+                      }
+                    },
+                    "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                  }
+                }
+              },
+              "constrainedSampling": {
+                "type": "json_schema",
+                "strict": "prefer"
+              }
+            },
+            {
+              "name": "write",
+              "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+              "parameters": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Path to the file to write (relative or absolute)"
+                  },
+                  "content": {
+                    "type": "string",
+                    "description": "Content to write to the file"
+                  }
+                }
+              },
+              "constrainedSampling": {
+                "type": "json_schema",
+                "strict": "prefer"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Say hello"
+            }
+          ],
+          "timestamp": "<TIME>"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello"
+            }
+          ],
+          "api": "openai-completions",
+          "provider": "mock",
+          "model": "mock-chat",
+          "usage": {
+            "input": 12,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 13,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          },
+          "stopReason": "stop",
+          "timestamp": "<TIME>",
+          "responseId": "chatcmpl-mock",
+          "rawStopReason": "stop",
+          "durationMs": "<TIME>",
+          "thinkingLevel": "off"
+        }
+      ],
+      "willRetry": false
+    },
+    {
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "type": "bash_execution_update",
+      "id": "12",
+      "delta": "hi"
+    },
+    {
+      "type": "queue_update",
+      "steering": [
+        "steer me"
+      ],
+      "followUp": []
+    },
+    {
+      "type": "queue_update",
+      "steering": [
+        "steer me"
+      ],
+      "followUp": [
+        "follow me"
+      ]
+    },
+    {
+      "type": "queue_update",
+      "steering": [],
+      "followUp": []
+    },
+    {
+      "type": "compaction_start",
+      "reason": "manual"
+    },
+    {
+      "type": "compaction_end",
+      "reason": "manual",
+      "aborted": false,
+      "willRetry": false,
+      "errorMessage": "Compaction failed: Nothing to compact (session too small)"
+    }
+  ],
+  "order": [
+    "response:1",
+    "event:session_info_changed",
+    "response:2",
+    "response:3",
+    "response:4",
+    "event:agent_start",
+    "event:turn_start",
+    "event:message_start",
+    "event:message_end",
+    "event:message_start",
+    "event:message_end",
+    "event:message_start",
+    "event:message_update",
+    "event:message_update",
+    "event:message_update",
+    "event:message_end",
+    "event:turn_end",
+    "event:agent_end",
+    "event:agent_settled",
+    "response:5",
+    "response:6",
+    "response:7",
+    "response:8",
+    "response:9",
+    "response:10",
+    "response:11",
+    "event:bash_execution_update",
+    "response:12",
+    "response:13",
+    "response:14",
+    "response:15",
+    "response:16",
+    "response:17",
+    "response:18",
+    "response:19",
+    "response:20",
+    "response:21",
+    "event:queue_update",
+    "response:22",
+    "event:queue_update",
+    "response:23",
+    "response:24",
+    "event:queue_update",
+    "response:25",
+    "response:26",
+    "response:27",
+    "response:28",
+    "event:compaction_start",
+    "event:compaction_end",
+    "response:29"
+  ],
+  "session_files": [
+    {
+      "index": 0,
+      "entries": [
+        {
+          "type": "session",
+          "version": 3,
+          "id": "<UUID_0>",
+          "timestamp": "<TIME>",
+          "cwd": "<D>/cwd"
+        },
+        {
+          "type": "model_change",
+          "id": "<ID_0>",
+          "parentId": null,
+          "timestamp": "<TIME>",
+          "provider": "mock",
+          "modelId": "mock-chat"
+        },
+        {
+          "type": "thinking_level_change",
+          "id": "<ID_1>",
+          "parentId": "<ID_0>",
+          "timestamp": "<TIME>",
+          "thinkingLevel": "off"
+        },
+        {
+          "type": "session_info",
+          "id": "<ID_2>",
+          "parentId": "<ID_1>",
+          "timestamp": "<TIME>",
+          "name": "My Session"
+        },
+        {
+          "type": "message",
+          "id": "<ID_3>",
+          "parentId": "<ID_2>",
+          "timestamp": "<TIME>",
+          "message": {
+            "role": "system",
+            "content": "",
+            "sections": {
+              "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+              "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+              "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+              "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <PI_PACKAGE_DIR>/README.md\n- Additional docs: <PI_PACKAGE_DIR>/docs\n- Examples: <PI_PACKAGE_DIR>/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+              "model": "<model>\nYou are powered by the model Mock Chat (id: mock-chat, provider: mock).\n</model>",
+              "cwd": "<cwd>\n<D>/cwd\n</cwd>"
+            },
+            "timestamp": "<TIME>",
+            "toolsAdded": [
+              {
+                "name": "read",
+                "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to read (relative or absolute)"
+                    },
+                    "offset": {
+                      "type": "number",
+                      "description": "Line number to start reading from (1-indexed)"
+                    },
+                    "limit": {
+                      "type": "number",
+                      "description": "Maximum number of lines to read"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "bash",
+                "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "command"
+                  ],
+                  "properties": {
+                    "command": {
+                      "type": "string",
+                      "description": "Shell command to execute"
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Timeout in seconds (optional, no default timeout)"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "edit",
+                "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "edits"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to edit (relative or absolute)"
+                    },
+                    "edits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "oldText",
+                          "newText"
+                        ],
+                        "properties": {
+                          "oldText": {
+                            "type": "string",
+                            "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                          },
+                          "newText": {
+                            "type": "string",
+                            "description": "Replacement text for this targeted edit."
+                          }
+                        }
+                      },
+                      "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "write",
+                "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to write (relative or absolute)"
+                    },
+                    "content": {
+                      "type": "string",
+                      "description": "Content to write to the file"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "message",
+          "id": "<ID_4>",
+          "parentId": "<ID_3>",
+          "timestamp": "<TIME>",
+          "message": {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Say hello"
+              }
+            ],
+            "timestamp": "<TIME>"
+          }
+        },
+        {
+          "type": "message",
+          "id": "<ID_5>",
+          "parentId": "<ID_4>",
+          "timestamp": "<TIME>",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hello"
+              }
+            ],
+            "api": "openai-completions",
+            "provider": "mock",
+            "model": "mock-chat",
+            "usage": {
+              "input": 12,
+              "output": 1,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13,
+              "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0,
+                "totalFromProvider": false
+              }
+            },
+            "stopReason": "stop",
+            "timestamp": "<TIME>",
+            "responseId": "chatcmpl-mock",
+            "rawStopReason": "stop",
+            "durationMs": "<TIME>",
+            "thinkingLevel": "off"
+          }
+        },
+        {
+          "type": "message",
+          "id": "<ID_6>",
+          "parentId": "<ID_5>",
+          "timestamp": "<TIME>",
+          "message": {
+            "role": "bashExecution",
+            "command": "printf hi",
+            "output": "hi",
+            "exitCode": 0,
+            "cancelled": false,
+            "truncated": false,
+            "timestamp": "<TIME>"
+          }
+        }
+      ]
+    }
+  ]
+}

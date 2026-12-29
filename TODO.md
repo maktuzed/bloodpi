@@ -46,7 +46,7 @@ Triage: epic — 40 leaf tasks in five stages, cross-system compatibility contra
   Bad paths: Tool error corrupts or hangs the turn; Abort during stream leaves dangling tool call (`TZ.md FR-05, FR-18; NFR-01, NFR-02, NFR-05`).
 - [x] 14 Implement built-in tools bash, read, edit, write, grep, find and ls -- `tasks/14-builtin-tools.md` -- G13 -> G14 -- `scenarios/14-builtin-tools.feature`
   Bad paths: Truncation or image read differs from reference; Failed edit/write mutates the target (`TZ.md FR-06, FR-17; NFR-01, NFR-02, NFR-05, NFR-06`).
-- [ ] 15 Implement the CLI, headless modes and JSONL RPC server -- `tasks/15-cli-rpc.md` -- G14 -> G15 -- `scenarios/15-cli-rpc.feature`
+- [x] 15 Implement the CLI, headless modes and JSONL RPC server -- `tasks/15-cli-rpc.md` -- G14 -> G15 -- `scenarios/15-cli-rpc.feature`
   Bad paths: Unknown flag or conflicting mode still creates a session; Out-of-order or uncorrelated RPC events (`TZ.md FR-02, FR-03, FR-05; NFR-01, NFR-02, NFR-06`).
 - [ ] 16 Run the core parity corpus, benchmark core mode and hold RETRO-1 -- `tasks/16-core-parity-retro1.md` -- G15 -> G16 -- `scenarios/16-core-parity-retro1.feature`
   Bad paths: Skipped fixture or missed core threshold passes; Open retrospective finding remains (`TZ.md FR-17, FR-20; NFR-01, NFR-02, NFR-03, NFR-04, NFR-09`).

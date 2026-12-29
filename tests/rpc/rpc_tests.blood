@@ -1,0 +1,184 @@
+namespace bloodpi.tests.rpc.rpc_tests
+
+// Task 15 RPC protocol tests plus gate invocation. The recorded reference
+// transcript lives in tests/rpc/golden/transcript.json.
+
+priv struct TestError {
+    message: str,
+}
+
+priv fn reset_dir(path: str) -> () needs { std.sys.Fs } fails { TestError } {
+    let present = try {
+        bloodpi.core.fs.exists(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "stat ${failed_path}: ${detail}" },
+    }
+    if present {
+        try {
+            bloodpi.core.fs.remove_tree(path)?
+        } catch {
+            bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "remove ${failed_path}: ${detail}" },
+        }
+    }
+    try {
+        bloodpi.core.fs.make_dir_all(path)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "mkdir ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn write_text_file(path: str, text: str) -> () needs { std.sys.Fs } fails { TestError } {
+    try {
+        bloodpi.core.fs.write_text(path, text)?
+    } catch {
+        bloodpi.core.fs.Error { path: failed_path, detail, .. } => fail TestError { message: "write ${failed_path}: ${detail}" },
+    }
+}
+
+priv fn run_command(program: str, args: Vec<str>) -> bloodpi.core.process.Capture needs { std.sys.Process, std.sys.Env } fails { TestError } {
+    try {
+        bloodpi.core.process.run(program, args, bloodpi.core.process.Options.new())?
+    } catch {
+        bloodpi.core.process.Error { detail, .. } => fail TestError { message: detail.clone() },
+    }
+}
+
+priv fn args1(a: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(a.clone())
+    out
+}
+
+priv fn args2(a: str, b: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(a.clone())
+    out.push(b.clone())
+    out
+}
+
+priv fn rpc_runtime(base: str) -> bloodpi.cli.runtime.Runtime needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { TestError } {
+    let agent = "${base}/agent"
+    reset_dir(agent)?
+    let models = "{\"providers\":{\"mock\":{\"baseUrl\":\"http://127.0.0.1:9/v1\",\"apiKey\":\"test-key\",\"api\":\"openai-completions\",\"models\":[{\"id\":\"mock-chat\",\"name\":\"Mock Chat\",\"input\":[\"text\"],\"contextWindow\":128000,\"maxTokens\":1024}]}}}\n"
+    write_text_file("${agent}/models.json", models)?
+    let pairs: Vec<str> = []
+    pairs.push("PI_CODING_AGENT_DIR=${agent}")
+    pairs.push("HOME=${agent}")
+    let env = bloodpi.core.config.Env.from_pairs(pairs)
+    let argv: Vec<str> = []
+    argv.push("--provider")
+    argv.push("mock")
+    argv.push("--model")
+    argv.push("mock-chat")
+    argv.push("--api-key")
+    argv.push("test-key")
+    argv.push("--mode")
+    argv.push("rpc")
+    argv.push("--no-session")
+    argv.push("--no-extensions")
+    argv.push("--no-skills")
+    argv.push("--no-prompt-templates")
+    argv.push("--no-themes")
+    argv.push("--no-context-files")
+    let parsed = bloodpi.cli.args.parse(argv)
+    assert parsed.error.is_none()
+    let result = bloodpi.cli.runtime.setup(parsed.args, "${base}/cwd", env)
+    assert result.ok == true
+    result.runtime ?? fail TestError { message: "rpc runtime setup failed" }
+}
+
+test "rpc serve correlates ids emits events and handles malformed input" {
+    provide { std.sys.Host } {
+        let base = ".blood/rpc-tests/serve"
+        reset_dir(base)?
+        let runtime = rpc_runtime(base)?
+        let stdin = "{\"id\":\"1\",\"type\":\"get_state\"}\n{\"id\":\"2\",\"type\":\"set_session_name\",\"name\":\"Named Session\"}\n{\"id\":\"3\",\"type\":\"get_state\"}\n{\"id\":\"4\",\"type\":\"set_thinking_level\",\"level\":\"high\"}\n{\"id\":\"5\",\"type\":\"set_thinking_level\",\"level\":\"bogus\"}\n{\"id\":\"6\",\"type\":\"get_entries\",\"since\":\"missing\"}\n{\"id\":\"7\",\"type\":\"bogus\"}\n{\"type\":\"extension_ui_response\",\"id\":\"u\",\"cancelled\":true}\nnot-json\n{\"id\":\"8\",\"type\":\"compact\"}\n{\"id\":\"9\",\"type\":\"abort\"}\n{\"id\":\"10\",\"type\":\"clear_queue\"}\n"
+        let outcome = bloodpi.rpc.server.serve(runtime, stdin)
+        let lines = std.text.split(outcome.stdout, "\n")
+        let responses: u64 = 0
+        let parse_errors: u64 = 0
+        let session_events: u64 = 0
+        let compaction_starts: u64 = 0
+        let compaction_ends: u64 = 0
+        let found_state_id: bool = false
+        let found_name_event: bool = false
+        let found_bad_level: bool = false
+        let found_missing_entry: bool = false
+        let found_unknown_command: bool = false
+        let found_parse: bool = false
+        let found_compaction_error: bool = false
+        let found_clear_queue: bool = false
+        for raw in lines.clone() {
+            let line = raw.trim().clone()
+            if line.len() == 0 {
+                continue
+            }
+            match bloodpi.cli.util.parse_line(line) {
+                .Some(value) => {
+                    let kind = bloodpi.cli.util.get_str(value, "type") ?? ""
+                    if kind == "response" {
+                        responses = responses + 1
+                        let id = bloodpi.cli.util.get_str(value, "id") ?? ""
+                        let command = bloodpi.cli.util.get_str(value, "command") ?? ""
+                        if id == "1" && command == "get_state" && bloodpi.cli.util.get_bool(value, "success") == Option<bool>.Some(true) {
+                            found_state_id = true
+                        }
+                        if command == "parse" && bloodpi.cli.util.get_bool(value, "success") == Option<bool>.Some(false) {
+                            parse_errors = parse_errors + 1
+                            found_parse = (bloodpi.cli.util.get_str(value, "error") ?? "").contains("Failed to parse command")
+                        }
+                        if id == "5" && command == "set_thinking_level" && bloodpi.cli.util.get_bool(value, "success") == Option<bool>.Some(true) {
+                            found_bad_level = true
+                        }
+                        if id == "6" && (bloodpi.cli.util.get_str(value, "error") ?? "") == "Entry not found: missing" {
+                            found_missing_entry = true
+                        }
+                        if id == "7" && (bloodpi.cli.util.get_str(value, "error") ?? "") == "Unknown command: bogus" {
+                            found_unknown_command = true
+                        }
+                        if id == "8" && (bloodpi.cli.util.get_str(value, "error") ?? "").contains("Nothing to compact") {
+                            found_compaction_error = true
+                        }
+                        if id == "10" && command == "clear_queue" && bloodpi.cli.util.get_bool(value, "success") == Option<bool>.Some(true) {
+                            found_clear_queue = true
+                        }
+                    } else if kind == "session_info_changed" {
+                        session_events = session_events + 1
+                        if bloodpi.cli.util.get_str(value, "name") == Option<str>.Some("Named Session") {
+                            found_name_event = true
+                        }
+                    } else if kind == "compaction_start" {
+                        compaction_starts = compaction_starts + 1
+                    } else if kind == "compaction_end" {
+                        compaction_ends = compaction_ends + 1
+                    } else if kind == "extension_ui_response" {
+                        fail TestError { message: "extension_ui_response must not be echoed" }
+                    }
+                },
+                .None => fail TestError { message: "rpc emitted invalid JSON line ${line}" },
+            }
+        }
+        assert responses == 11u64
+        assert parse_errors == 1u64
+        assert session_events == 1u64
+        assert compaction_starts == 1u64
+        assert compaction_ends == 1u64
+        assert found_state_id == true
+        assert found_name_event == true
+        assert found_bad_level == true
+        assert found_missing_entry == true
+        assert found_unknown_command == true
+        assert found_parse == true
+        assert found_compaction_error == true
+        assert found_clear_queue == true
+    }
+}
+
+test "rpc gate validates frozen surface recorded transcript and shortcuts" {
+    provide { std.sys.Host } {
+        let selftest = run_command("python3", args2("tests/rpc/check_rpc_gate.py", "--selftest"))?
+        assert selftest.exit_code == 0
+        let gate = run_command("python3", args1("tests/rpc/check_rpc_gate.py"))?
+        assert gate.exit_code == 0
+    }
+}

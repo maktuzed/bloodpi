@@ -2241,8 +2241,94 @@ priv fn chat_finalize_blocks(mut state: ChatState) {
     }
 }
 
-pub fn chat_stream(model: Model, context: Context, options: Options) -> StreamResult needs { std.sys.Process } {
+pub struct ResultPlain {
+    pub text: str,
+    pub error: str,
+}
+
+priv fn plain_post(model: Model, body_text: str, options: Options) -> ResultPlain needs { std.sys.Net } {
+    let target = resolve_connect_target(model, options)
+    let headers = build_chat_headers(options)
+    let request = bloodpi.core.http.Request.new("POST", "${target.base_path}/chat/completions", target.host_header)
+    for header in headers {
+        bloodpi.core.http.Request.header(mut request, header.name, header.value)
+    }
+    request.body = body_text.clone()
+    let raw_request = try {
+        Option<str>.Some(bloodpi.core.http.build_request(request)?)
+    } catch {
+        bloodpi.core.http.Error { kind, operation, detail } => {
+            return ResultPlain { text: "", error: "Error reading response: ${detail}" }
+        },
+    }
+    let request_text = match raw_request {
+        .Some(value) => value,
+        .None => "",
+    }
+    let ip = try {
+        std.sys.Ipv4Addr.parse(target.connect_host)?
+    } catch {
+        std.Malformed { .. } => {
+            if target.connect_host == "localhost" {
+                std.sys.Ipv4Addr.LOCALHOST
+            } else {
+                return ResultPlain { text: "", error: "Error connecting to provider: connect: invalid host" }
+            }
+        },
+    }
+    let fd = try {
+        std.sys.Net.connect(std.sys.SocketAddr.v4(ip, target.connect_port), std.Option<std.os.Timespec>.None)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return ResultPlain { text: "", error: "Error connecting to provider: connect: ${std.sys.IoKind.message(kind)}" }
+        },
+    }
+    let bytes: Vec<u8> = []
+    for i in 0..request_text.len() {
+        bytes.push(request_text.byte(i))
+    }
+    std.sys.Net.send(fd, bytes) catch {
+        std.sys.IoError { kind, .. } => {
+            let close_error = ""
+            std.sys.Net.close(move fd) catch {
+                std.sys.IoError { kind: close_kind, .. } => {
+                    close_error = "; close: ${std.sys.IoKind.message(close_kind)}"
+                },
+            }
+            return ResultPlain { text: "", error: "Error reading response: write: ${std.sys.IoKind.message(kind)}${close_error}" }
+        },
+    }
+    let response = std.bytes.Bytes.new()
+    loop {
+        let got = std.sys.Net.recv_upto(fd, mut response, 65536) catch {
+            std.sys.IoError { kind, .. } => {
+                let close_error = ""
+                std.sys.Net.close(move fd) catch {
+                    std.sys.IoError { kind: close_kind, .. } => {
+                        close_error = "; close: ${std.sys.IoKind.message(close_kind)}"
+                    },
+                }
+                return ResultPlain { text: "", error: "Error reading response: read: ${std.sys.IoKind.message(kind)}${close_error}" }
+            },
+        }
+        if got == 0 {
+            break
+        }
+    }
+    let close_error = ""
+    std.sys.Net.close(move fd) catch {
+        std.sys.IoError { kind, .. } => {
+            close_error = "Error reading response: close: ${std.sys.IoKind.message(kind)}"
+        },
+    }
+    ResultPlain { text: response.into_str_lossy(), error: close_error }
+}
+
+pub fn chat_stream(model: Model, context: Context, options: Options) -> StreamResult needs { std.sys.Process, std.sys.Net } {
     let state = chat_state_new(model)
+    if model.base_url.starts_with("http://") {
+        return chat_stream_plain(model, context, options)
+    }
     match resolve_api_key_error(model, options) {
         .Some(message) => return chat_error_result(mut state, message),
         .None => (),
@@ -2374,6 +2460,133 @@ pub fn chat_stream(model: Model, context: Context, options: Options) -> StreamRe
         }
     }
     bloodpi.core.tls.close(move conn)
+    match fatal {
+        .Some(message) => return chat_fail_during_stream(mut state, message),
+        .None => (),
+    }
+    let finish_mark = state.events.len()
+    chat_finalize_blocks(mut state)
+    snapshot_chat_events(mut state, finish_mark)
+    if state.message.stop_reason == .Error {
+        let error_text = match state.message.error_message {
+            .Some(existing) => existing.clone(),
+            .None => "Provider returned an error stop reason",
+        }
+        state.message.stop_reason = .Error
+        state.message.error_message = Option<str>.Some(error_text)
+        snapshot_chat_events(mut state, finish_mark)
+        chat_append_error_event(mut state)
+        return chat_result(state)
+    }
+    if (!state.has_finish && model.supports_finish_reason) || state.message.stop_reason == .Pending {
+        state.message.stop_reason = .Error
+        state.message.error_message = Option<str>.Some("Stream ended without finish_reason")
+        snapshot_chat_events(mut state, finish_mark)
+        chat_append_error_event(mut state)
+        return chat_result(state)
+    }
+    let done_event = empty_event(.Done)
+    done_event.reason = Option<StopReason>.Some(state.message.stop_reason)
+    done_event.message = Option<AssistantMessage>.Some(state.message.clone())
+    state.events.push(done_event)
+    chat_result(state)
+}
+
+
+pub fn chat_stream_plain(model: Model, context: Context, options: Options) -> StreamResult needs { std.sys.Net } {
+    let state = chat_state_new(model)
+    match resolve_api_key_error(model, options) {
+        .Some(message) => return chat_error_result(mut state, message),
+        .None => (),
+    }
+    let body = build_chat_request(model, context, options)
+    let body_text = bloodpi.core.json.stringify(body)
+    let posted = plain_post(model, body_text, options)
+    if posted.error.len() > 0 {
+        return chat_error_result(mut state, posted.error)
+    }
+    let raw = posted.text
+    let sep = try {
+        Option<u64>.Some(std.text.find(raw, "\r\n\r\n")?)
+    } catch {
+        std.NotFound { .. } => Option<u64>.None,
+    }
+    let header_end = match sep {
+        .Some(value) => value,
+        .None => return chat_error_result(mut state, "Error reading response: malformed HTTP response"),
+    }
+    let header_text = raw[0..header_end].clone()
+    let body_text_response = raw[header_end + 4..raw.len()].clone()
+    let head = try {
+        Option<bloodpi.core.http.ResponseHead>.Some(bloodpi.core.http.parse_response("${header_text}\r\n\r\n")?)
+    } catch {
+        bloodpi.core.http.Error { detail, .. } => {
+            return chat_error_result(mut state, "Error reading response: ${detail}")
+        },
+    }
+    let response_head = match head {
+        .Some(value) => value,
+        .None => return chat_error_result(mut state, "Error reading response: malformed HTTP response"),
+    }
+    let status = response_head.status
+    if status < 200 || status >= 300 {
+        let extracted = extract_error_body(body_text_response)
+        let error_text = if extracted.len() == 0 {
+            "${status}: status code (no body)"
+        } else {
+            "${status}: ${extracted}"
+        }
+        return chat_error_result(mut state, error_text)
+    }
+    let start_message = state.message.clone()
+    let start_event = empty_event(.Start)
+    start_event.partial = Option<AssistantMessage>.Some(start_message)
+    state.events.push(start_event)
+    let parser = bloodpi.core.sse.Parser.new()
+    let sse_events: Vec<bloodpi.core.sse.Event> = []
+    let fatal = Option<str>.None
+    let body_bytes: Vec<u8> = []
+    for i in 0..body_text_response.len() {
+        body_bytes.push(body_text_response.byte(i))
+    }
+    let bytes = std.bytes.Bytes.from_vec(body_bytes)
+    let fed = try {
+        Option<u64>.Some(bloodpi.core.sse.feed_bytes(mut parser, std.bytes.Bytes.view_range(bytes, 0, bytes.len()), mut sse_events)?)
+    } catch {
+        bloodpi.core.sse.Error { detail, .. } => {
+            fatal = Option<str>.Some("Error reading response: ${detail}")
+            Option<u64>.None
+        },
+    }
+    match fed {
+        .Some(_) => {
+            let processed: u64 = 0
+            while processed < sse_events.len() {
+                let data = sse_events[processed].data.clone()
+                processed += 1
+                let mark = state.events.len()
+                let frame_error = chat_process_frame(mut state, model, data)
+                match frame_error {
+                    .Some(message) => {
+                        fatal = Option<str>.Some(message)
+                        break
+                    },
+                    .None => snapshot_chat_events(mut state, mark),
+                }
+            }
+        },
+        .None => (),
+    }
+    if fatal.is_none() {
+        try {
+            let _ignored = bloodpi.core.sse.finish(mut parser)?
+            ()
+        } catch {
+            bloodpi.core.sse.Error { detail, .. } => {
+                fatal = Option<str>.Some("Error reading response: ${detail}")
+            },
+        }
+    }
     match fatal {
         .Some(message) => return chat_fail_during_stream(mut state, message),
         .None => (),

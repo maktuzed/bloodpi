@@ -1,0 +1,114 @@
+namespace bloodpi.rpc.events
+
+// JSON record builders for the frozen RPC extension-UI and retry event
+// surfaces. Extension UI responses are consumed by the RPC input loop.
+
+fn jstr(value: str) -> bloodpi.core.json.Value {
+    bloodpi.cli.util.jstr(value)
+}
+
+fn jobj(obj: bloodpi.core.json.Object) -> bloodpi.core.json.Value {
+    bloodpi.cli.util.jobj(obj)
+}
+
+fn base(kind: str) -> bloodpi.core.json.Object {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.cli.util.put(mut obj, "type", jstr(kind))
+    obj
+}
+
+pub fn is_extension_ui_response(value: bloodpi.core.json.Value) -> bool {
+    match bloodpi.cli.util.get_str(value, "type") {
+        .Some(kind) => kind == "extension_ui_response",
+        .None => false,
+    }
+}
+
+pub struct ExtensionUiFields {
+    pub title: str,
+    pub text: str,
+}
+
+pub fn extension_ui_request(id: str, method: str, fields: ExtensionUiFields) -> Option<bloodpi.core.json.Value> {
+    let title = fields.title
+    let text = fields.text
+    let obj = base("extension_ui_request")
+    bloodpi.cli.util.put(mut obj, "id", jstr(id))
+    bloodpi.cli.util.put(mut obj, "method", jstr(method))
+    if method == "select" {
+        bloodpi.cli.util.put(mut obj, "title", jstr(title))
+        let options: Vec<bloodpi.core.json.Value> = []
+        options.push(jstr(text))
+        bloodpi.cli.util.put(mut obj, "options", bloodpi.cli.util.jarr(options))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    if method == "confirm" {
+        bloodpi.cli.util.put(mut obj, "title", jstr(title))
+        bloodpi.cli.util.put(mut obj, "message", jstr(text))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    if method == "input" {
+        bloodpi.cli.util.put(mut obj, "title", jstr(title))
+        bloodpi.cli.util.put(mut obj, "placeholder", jstr(text))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    if method == "editor" {
+        bloodpi.cli.util.put(mut obj, "title", jstr(title))
+        bloodpi.cli.util.put(mut obj, "prefill", jstr(text))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    if method == "notify" {
+        bloodpi.cli.util.put(mut obj, "message", jstr(text))
+        bloodpi.cli.util.put(mut obj, "notifyType", jstr("info"))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    if method == "setStatus" {
+        bloodpi.cli.util.put(mut obj, "statusKey", jstr(title))
+        bloodpi.cli.util.put(mut obj, "statusText", jstr(text))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    if method == "setWidget" {
+        bloodpi.cli.util.put(mut obj, "widgetKey", jstr(title))
+        let lines: Vec<bloodpi.core.json.Value> = []
+        lines.push(jstr(text))
+        bloodpi.cli.util.put(mut obj, "widgetLines", bloodpi.cli.util.jarr(lines))
+        bloodpi.cli.util.put(mut obj, "widgetPlacement", jstr("aboveEditor"))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    if method == "setTitle" {
+        bloodpi.cli.util.put(mut obj, "title", jstr(title))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    if method == "set_editor_text" {
+        bloodpi.cli.util.put(mut obj, "text", jstr(text))
+        return Option<bloodpi.core.json.Value>.Some(jobj(obj))
+    }
+    Option<bloodpi.core.json.Value>.None
+}
+
+pub fn thinking_level_changed_event(level: str) -> bloodpi.core.json.Value {
+    let obj = base("thinking_level_changed")
+    bloodpi.cli.util.put(mut obj, "level", jstr(level))
+    jobj(obj)
+}
+
+pub fn summarization_retry_scheduled_event(attempt: u64, delay_ms: u64, reason: str) -> bloodpi.core.json.Value {
+    let obj = base("summarization_retry_scheduled")
+    bloodpi.cli.util.put(mut obj, "attempt", bloodpi.cli.util.jnum(attempt))
+    bloodpi.cli.util.put(mut obj, "delayMs", bloodpi.cli.util.jnum(delay_ms))
+    bloodpi.cli.util.put(mut obj, "reason", jstr(reason))
+    jobj(obj)
+}
+
+pub fn summarization_retry_attempt_start_event(attempt: u64) -> bloodpi.core.json.Value {
+    let obj = base("summarization_retry_attempt_start")
+    bloodpi.cli.util.put(mut obj, "attempt", bloodpi.cli.util.jnum(attempt))
+    jobj(obj)
+}
+
+pub fn summarization_retry_finished_event(attempt: u64, success: bool) -> bloodpi.core.json.Value {
+    let obj = base("summarization_retry_finished")
+    bloodpi.cli.util.put(mut obj, "attempt", bloodpi.cli.util.jnum(attempt))
+    bloodpi.cli.util.put(mut obj, "success", bloodpi.cli.util.jbool(success))
+    jobj(obj)
+}

@@ -1,0 +1,164 @@
+namespace bloodpi.cli.util
+
+// Small JSON access helpers shared by the CLI and RPC protocol layers.
+
+pub fn jstr(value: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.String(value.clone())
+}
+
+pub fn jnum(value: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${value}" })
+}
+
+pub fn jbool(value: bool) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Bool(value)
+}
+
+pub fn jarr(items: Vec<bloodpi.core.json.Value>) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Array(items.clone())
+}
+
+pub fn jobj(obj: bloodpi.core.json.Object) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Object(obj.clone())
+}
+
+pub fn empty_object() -> bloodpi.core.json.Object {
+    bloodpi.core.json.Object.new()
+}
+
+pub fn put(mut obj: bloodpi.core.json.Object, key: str, value: bloodpi.core.json.Value) {
+    bloodpi.core.json.Object.push(mut obj, key, value)
+}
+
+pub fn get_value(value: bloodpi.core.json.Value, key: str) -> Option<bloodpi.core.json.Value> {
+    match value {
+        bloodpi.core.json.Value.Object(obj) => bloodpi.core.json.Object.get(obj, key),
+        _ => Option<bloodpi.core.json.Value>.None,
+    }
+}
+
+pub fn get_str(value: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match get_value(value, key) {
+        .Some(found) => found.as_str(),
+        .None => Option<str>.None,
+    }
+}
+
+pub fn get_bool(value: bloodpi.core.json.Value, key: str) -> Option<bool> {
+    match get_value(value, key) {
+        .Some(found) => found.as_bool(),
+        .None => Option<bool>.None,
+    }
+}
+
+pub fn get_u64(value: bloodpi.core.json.Value, key: str) -> Option<u64> {
+    match get_value(value, key) {
+        .Some(found) => match found.as_number_text() {
+            .Some(raw) => try {
+                Option<u64>.Some(std.text.parse_u64(raw)?)
+            } catch {
+                std.Malformed { .. } => Option<u64>.None,
+                std.Overflow { .. } => Option<u64>.None,
+            },
+            .None => Option<u64>.None,
+        },
+        .None => Option<u64>.None,
+    }
+}
+
+pub fn json_str(value: bloodpi.core.json.Value, key: str, fallback: str) -> str {
+    get_str(value, key) ?? fallback
+}
+
+pub fn json_bool(value: bloodpi.core.json.Value, key: str, fallback: bool) -> bool {
+    get_bool(value, key) ?? fallback
+}
+
+pub fn json_u64(value: bloodpi.core.json.Value, key: str, fallback: u64) -> u64 {
+    get_u64(value, key) ?? fallback
+}
+
+pub fn json_text(value: bloodpi.core.json.Value) -> str {
+    bloodpi.core.json.stringify(value)
+}
+
+pub fn compact_line(value: bloodpi.core.json.Value) -> str {
+    "${bloodpi.core.json.stringify(value)}\n"
+}
+
+pub fn value_array(items: Vec<bloodpi.core.json.Value>) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Array(items.clone())
+}
+
+pub fn str_array(items: Vec<str>) -> bloodpi.core.json.Value {
+    let out: Vec<bloodpi.core.json.Value> = []
+    for item in items {
+        out.push(jstr(item))
+    }
+    value_array(out)
+}
+
+pub fn parse_line(text: str) -> Option<bloodpi.core.json.Value> {
+    try {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(text)?)
+    } catch {
+        bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+    }
+}
+
+pub fn contains(items: Vec<str>, needle: str) -> bool {
+    for item in items {
+        if item == needle {
+            return true
+        }
+    }
+    false
+}
+
+pub fn text_of_content(message: bloodpi.core.json.Value) -> str {
+    let out = ""
+    match get_value(message, "content") {
+        .Some(found) => match found.as_str() {
+            .Some(text) => out = "${out}${text}",
+            .None => match found.as_array() {
+                .Some(items) => {
+                    for i in 0..items.len() {
+                        let item = items[i].clone()
+                        if get_str(item, "type") == Option<str>.Some("text") {
+                            out = "${out}${get_str(item, "text") ?? ""}"
+                        }
+                    }
+                },
+                .None => (),
+            },
+        },
+        .None => (),
+    }
+    out
+}
+
+pub fn random_id(seed: str) -> str {
+    let sum: u64 = 1469598103934665603
+    for i in 0..seed.len() {
+        sum = sum.wrapping_mul(1099511628211) ^ seed.byte(i).to_u64()
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_u64(sum)
+    out.into_str_lossy()
+}
+
+pub fn file_timestamp(timestamp: str) -> str {
+    let colons = std.text.replace(timestamp, ":", "-")
+    std.text.replace(colons, ".", "-")
+}
+
+pub fn split_nonempty(text: str, separator: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = std.text.split(text, separator)
+    for part in parts {
+        if part.len() > 0 {
+            out.push(part.clone())
+        }
+    }
+    out
+}
