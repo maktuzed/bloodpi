@@ -1,0 +1,749 @@
+{
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "gpt-4.1-mini",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "This prompt is long enough to summarize after overflow."
+              }
+            ]
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "store": false,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "idle_tool",
+              "description": "Do nothing useful.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "gpt-4.1-mini",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "# Conversation\n[User]: This prompt is long enough to summarize after overflow.\n\n# Instructions\nThe messages above are earlier context from an ongoing conversation. Later messages are stored separately and do not need to be reconstructed.\n\nCreate a concise checkpoint of the user's request and the progress shown above. This checkpoint will be placed before the later messages so the conversation can continue with the necessary context.\n\n## Original Request\n[What did the user ask for?]\n\n## Progress So Far\n- [Key decisions and work completed in these messages]\n\n## Context Needed to Continue\n- [Information from these messages needed to understand the later work]\n\nOnly summarize information explicitly present above. Do not infer or recreate later messages."
+              }
+            ]
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "store": false
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "gpt-4.1-mini",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "The conversation history before this point was compacted into the following summary:\n\n<summary>\nNo prior history.\n\n---\n\n**Turn Context (split turn):**\n\nSummary of the overflowed prompt.\n</summary>"
+              }
+            ]
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "store": false,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "idle_tool",
+              "description": "Do nothing useful.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "agent_start"
+    },
+    {
+      "type": "turn_start"
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "system",
+        "content": "",
+        "toolsAdded": [
+          {
+            "name": "idle_tool",
+            "description": "Do nothing useful.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "system",
+        "content": "",
+        "toolsAdded": [
+          {
+            "name": "idle_tool",
+            "description": "Do nothing useful.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "This prompt is long enough to summarize after overflow."
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "This prompt is long enough to summarize after overflow."
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "400: {\"message\":\"Your input exceeds the context window of this model\"}"
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "400: {\"message\":\"Your input exceeds the context window of this model\"}"
+      }
+    },
+    {
+      "type": "turn_end",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "400: {\"message\":\"Your input exceeds the context window of this model\"}"
+      },
+      "toolResults": []
+    },
+    {
+      "type": "agent_end",
+      "messages": [
+        {
+          "role": "system",
+          "content": "",
+          "toolsAdded": [
+            {
+              "name": "idle_tool",
+              "description": "Do nothing useful.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "This prompt is long enough to summarize after overflow."
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [],
+          "api": "openai-completions",
+          "provider": "openai",
+          "model": "gpt-4.1-mini",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "totalTokens": 0,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          },
+          "stopReason": "error",
+          "errorMessage": "400: {\"message\":\"Your input exceeds the context window of this model\"}"
+        }
+      ],
+      "willRetry": false
+    },
+    {
+      "type": "entry_appended",
+      "entry": {
+        "type": "context_edit",
+        "targetId": "entry-2",
+        "replacement": null
+      }
+    },
+    {
+      "type": "compaction_start",
+      "reason": "overflow"
+    },
+    {
+      "type": "compaction_end",
+      "reason": "overflow",
+      "result": {
+        "summary": "No prior history.\n\n---\n\n**Turn Context (split turn):**\n\nSummary of the overflowed prompt.",
+        "firstKeptEntryId": "entry-2",
+        "tokensBefore": 48,
+        "estimatedTokensAfter": 57,
+        "usage": {
+          "input": 30,
+          "output": 8,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 38,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        }
+      },
+      "aborted": false,
+      "willRetry": true
+    },
+    {
+      "type": "agent_start"
+    },
+    {
+      "type": "turn_start"
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_start",
+        "contentIndex": 0
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_delta",
+        "contentIndex": 0,
+        "delta": "Recovered after compaction"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_end",
+        "contentIndex": 0,
+        "content": "Recovered after compaction"
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Recovered after compaction"
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 25,
+          "output": 4,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 29,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "stop",
+        "responseId": "chatcmpl_compact_2",
+        "rawStopReason": "stop"
+      }
+    },
+    {
+      "type": "turn_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Recovered after compaction"
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 25,
+          "output": 4,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 29,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "stop",
+        "responseId": "chatcmpl_compact_2",
+        "rawStopReason": "stop"
+      },
+      "toolResults": []
+    },
+    {
+      "type": "agent_end",
+      "messages": [
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "Recovered after compaction"
+            }
+          ],
+          "api": "openai-completions",
+          "provider": "openai",
+          "model": "gpt-4.1-mini",
+          "usage": {
+            "input": 25,
+            "output": 4,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 29,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          },
+          "stopReason": "stop",
+          "responseId": "chatcmpl_compact_2",
+          "rawStopReason": "stop"
+        }
+      ],
+      "willRetry": false
+    }
+  ],
+  "messages": [
+    {
+      "role": "system",
+      "content": "",
+      "toolsAdded": [
+        {
+          "name": "idle_tool",
+          "description": "Do nothing useful.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "This prompt is long enough to summarize after overflow."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [],
+      "api": "openai-completions",
+      "provider": "openai",
+      "model": "gpt-4.1-mini",
+      "usage": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 0,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0
+        }
+      },
+      "stopReason": "error",
+      "errorMessage": "400: {\"message\":\"Your input exceeds the context window of this model\"}"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Recovered after compaction"
+        }
+      ],
+      "api": "openai-completions",
+      "provider": "openai",
+      "model": "gpt-4.1-mini",
+      "usage": {
+        "input": 25,
+        "output": 4,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 29,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      },
+      "stopReason": "stop",
+      "responseId": "chatcmpl_compact_2",
+      "rawStopReason": "stop"
+    }
+  ],
+  "sessionEntries": [
+    {
+      "type": "message",
+      "message": {
+        "role": "system",
+        "content": "",
+        "toolsAdded": [
+          {
+            "name": "idle_tool",
+            "description": "Do nothing useful.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "This prompt is long enough to summarize after overflow."
+          }
+        ]
+      }
+    },
+    {
+      "type": "message",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "errorMessage": "400: {\"message\":\"Your input exceeds the context window of this model\"}"
+      }
+    },
+    {
+      "type": "context_edit",
+      "targetId": "entry-2",
+      "replacement": null
+    },
+    {
+      "type": "compaction",
+      "summary": "No prior history.\n\n---\n\n**Turn Context (split turn):**\n\nSummary of the overflowed prompt.",
+      "firstKeptEntryId": "entry-2",
+      "tokensBefore": 48,
+      "details": {
+        "readFiles": [],
+        "modifiedFiles": []
+      },
+      "usage": {
+        "input": 30,
+        "output": 8,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 38,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      },
+      "fromHook": false,
+      "systemMessage": {
+        "role": "system",
+        "content": "",
+        "toolsAdded": [
+          {
+            "name": "idle_tool",
+            "description": "Do nothing useful.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Recovered after compaction"
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 25,
+          "output": 4,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 29,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "stop",
+        "responseId": "chatcmpl_compact_2",
+        "rawStopReason": "stop"
+      }
+    }
+  ],
+  "usage": {
+    "input": 25,
+    "output": 4,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 29,
+    "reasoning": 0
+  },
+  "compactionTriggers": [
+    {
+      "reason": "overflow",
+      "start": true,
+      "end": false
+    },
+    {
+      "reason": "overflow",
+      "start": false,
+      "end": true,
+      "willRetry": true,
+      "tokensBefore": 48,
+      "estimatedTokensAfter": 57,
+      "firstKeptEntryId": "entry-2"
+    }
+  ],
+  "retries": []
+}

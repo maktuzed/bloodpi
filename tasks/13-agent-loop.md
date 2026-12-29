@@ -2,7 +2,7 @@
 id: "13"
 title: "Implement the agent loop: turns, tool execution, steering, abort, retries and compaction triggers"
 priority: P0
-status: pending
+status: done
 depends_on: ["G12"]
 gate_out: G13
 tz: ["§3 FR-05, FR-18; §4 NFR-01, NFR-02, NFR-05"]
@@ -37,4 +37,5 @@ Gate G13 opens when every scenario in `scenarios/13-agent-loop.feature` passes, 
 
 ## Verification evidence
 
-Pending (task not started).
+- `rm -rf .blood build && scripts/ci.sh && rm -rf .blood build && scripts/ci.sh && python3 tests/agent/check_agent_gate.py --check-fixtures && python3 tests/agent/check_agent_gate.py --selftest && python3 scripts/todo.py --root "$PWD" validate` | P0 WAVE-EXIT PASS twice on clean states: 18 checks passed (build-dev, build-release, blood-check, blood-lint, blood-test, mvp0-demo, oracle-verify, oracle-selftest, corpus-verify, judge-selftest, judge-reference, bench-validate, bench-selftest, contracts-check, contracts-review, contracts-tests, parity-tests, todo-validate); blood-check ok; blood-lint 0 findings; blood-test 63/63 passed including new agent loop test; deterministic report build/p0/ci-report.json sha256 37640a7d6380a38d81ae8d335455cf47701f61326238441371edbcaf7d9d0e4d identical on both clean passes; agent fixture check OK: 7 scenarios matched golden wire, events and state (multi_step_tool_loop, tool_error_loop, steering_follow_up, abort_during_tools, retry_then_success, overflow_compaction_retry, threshold_compaction) with loopback TLS mock provider verifying requests, events, messages, session entries, usage, compactionTriggers and retries against Pi 1.12.0 reference goldens; tool_error_loop compares terminal tool error and message sequence with golden session; agent gate selftest OK proving exit 2 forbidden shortcut for edited/extra/noncanonical goldens, fixtures, oracle provider fixture, hardcoded fixture tokens, missing markers/module, dangling tool calls, duplicate requests and missing terminal state; todo.py validate OK | Linux Nix Blood 0.0.26 offline toolchain; agent loop and compaction are library-level and not yet wired into CLI/RPC or built-in tools (tasks 14-15); custom tool stubs fixed/error/abort are test fixtures; abort scenario triggers between tool calls (AbortAfterText) and retry scenario triggers on HTTP 500 provider error, not a live cooperative mid-stream abort signal; fixtures use loopback TLS mock provider and no live network; reference goldens captured from pi-coding-agent 1.12.0 AgentSession with controlled empty system prompt to avoid host-specific prompt sections and normalized volatile timestamps/durations/thinking-level/streaming partial snapshots/system prompt; fixtures and goldens protected by tests/agent/fixtures/MANIFEST.sha256 and tests/agent/golden/MANIFEST.sha256 with oracle corpus provider fixture hash verified; gate writes /tmp/bloodpi-agent-{actual,log}-*.json diagnostics; retry classification patterns cover common provider errors and compaction file-ops summary supports read/write/edit tool names only
+

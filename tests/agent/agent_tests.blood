@@ -1,0 +1,367 @@
+namespace bloodpi.tests.agent.agent_tests
+
+// End-to-end agent-loop checks against loopback TLS mock providers and the
+// recorded Pi 1.12.0 reference goldens.
+
+priv struct MockServer {
+    child: std.sys.IoChild,
+    port: u16,
+    ca_file: str,
+}
+
+priv struct MockError {
+    message: str,
+}
+
+priv struct TestError {
+    message: str,
+}
+
+priv fn abort_server(move child: std.sys.IoChild, message: str) -> MockServer needs { std.sys.Process } fails { MockError } {
+    std.sys.IoChild.abort(move child)
+    fail MockError { message: message.clone() }
+}
+
+priv fn stop_mock(move server: MockServer) -> Option<std.sys.Exit> needs { std.sys.Process } {
+    let waited = try {
+        server.child.wait_within(5_000_000_000)?
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    std.sys.IoChild.abort(move server.child)
+    waited
+}
+
+priv fn stopped_cleanly(result: Option<std.sys.Exit>) -> bool {
+    match result {
+        .Some(.Code { code }) => code == 0,
+        _ => false,
+    }
+}
+
+priv fn start_mock(scenario: str) -> MockServer needs { std.sys.Process } fails { MockError } {
+    let cmd = std.sys.command("python3")
+    std.sys.arg(mut cmd, "tests/agent/mock_provider.py")
+    std.sys.arg(mut cmd, "--scenario")
+    std.sys.arg(mut cmd, scenario)
+    std.sys.arg(mut cmd, "--log")
+    std.sys.arg(mut cmd, "/tmp/bloodpi-agent-${scenario}.log")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { kind, .. } => fail MockError { message: "mock spawn failed: ${std.sys.IoKind.message(kind)}" },
+    }
+    let buf = std.bytes.Bytes.new()
+    let nl: u64 = 0
+    loop {
+        let read_result = try {
+            child.read_stdout_within(mut buf, 5_000_000_000)?
+        }
+        let n = match read_result {
+            .Ok(count) => count,
+            .Err(e) => return abort_server(move child, "mock stdout read failed: ${std.sys.IoKind.message(e.kind)}")?,
+        }
+        if n == 0 {
+            return abort_server(move child, "mock provider closed stdout before announcing port")?
+        }
+        let total = buf.len()
+        let found = std.bytes.find_byte(std.bytes.Bytes.view_range(buf, 0, total), 0, total, 10)
+        if found < total {
+            nl = found
+            break
+        }
+    }
+    let line = try {
+        std.bytes.Bytes.to_str_range(buf, 0, nl)?
+    } catch {
+        std.Malformed { .. } => return abort_server(move child, "mock announcement is not UTF-8")?,
+    }
+    let parsed = try {
+        bloodpi.core.json.parse(line)?
+    } catch {
+        bloodpi.core.json.Error { .. } => return abort_server(move child, "mock announcement is not JSON")?,
+    }
+    let port_text = match bloodpi.core.json.Value.get(parsed, "port") {
+        .Some(found) => found.as_number_text() ?? "",
+        .None => "",
+    }
+    let ca_text = match bloodpi.core.json.Value.get(parsed, "ca_file") {
+        .Some(found) => found.as_str() ?? "",
+        .None => "",
+    }
+    let port: u64 = try {
+        std.text.parse_u64(port_text)?
+    } catch {
+        std.Malformed { .. } => return abort_server(move child, "mock port is malformed")?,
+        std.Overflow { .. } => return abort_server(move child, "mock port overflow")?,
+    }
+    if port == 0 || port > 65535 {
+        return abort_server(move child, "mock port out of range")?
+    }
+    MockServer { child: move child, port: port.to_u16(), ca_file: ca_text }
+}
+
+priv fn jstr(value: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.String(value.clone())
+}
+
+priv fn jnum(value: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${value}" })
+}
+
+priv fn put(mut obj: bloodpi.core.json.Object, key: str, value: bloodpi.core.json.Value) {
+    obj.push(key, value)
+}
+
+priv fn find_str(value: bloodpi.core.json.Value, key: str) -> Option<str> {
+    return bloodpi.providers.openai.get_str(value, key)
+}
+
+priv fn get_u64_or(value: bloodpi.core.json.Value, key: str, fallback: u64) -> u64 {
+    match bloodpi.providers.openai.get_value(value, key) {
+        .Some(found) => bloodpi.core.config.value_u64(found) ?? fallback,
+        .None => fallback,
+    }
+}
+
+priv fn get_bool_or(value: bloodpi.core.json.Value, key: str, fallback: bool) -> bool {
+    match bloodpi.providers.openai.get_value(value, key) {
+        .Some(found) => found.as_bool() ?? fallback,
+        .None => fallback,
+    }
+}
+
+priv fn fixture_scenarios() -> Vec<bloodpi.core.json.Value> needs { std.sys.Fs } fails { TestError } {
+    let text = try {
+        bloodpi.core.fs.read_text("tests/agent/fixtures/scenarios.json")?
+    } catch {
+        bloodpi.core.fs.Error { detail, .. } => fail TestError { message: "read scenario fixtures: ${detail}" },
+    }
+    let parsed = try {
+        bloodpi.core.json.parse(text)?
+    } catch {
+        bloodpi.core.json.Error { .. } => fail TestError { message: "invalid scenarios JSON" },
+    }
+    parsed.as_array() ?? []
+}
+
+priv fn parse_model(value: bloodpi.core.json.Value) -> bloodpi.providers.openai.Model {
+    let id = find_str(value, "id") ?? ""
+    let provider = find_str(value, "provider") ?? "openai"
+    let api = find_str(value, "api") ?? "openai-completions"
+    let base_url = find_str(value, "baseUrl") ?? ""
+    let reasoning = get_bool_or(value, "reasoning", false)
+    let inputs: Vec<str> = []
+    match bloodpi.providers.openai.get_value(value, "input") {
+        .Some(found) => match found.as_array() {
+            .Some(items) => {
+                for item in items {
+                    inputs.push(item.as_str() ?? "")
+                }
+            },
+            .None => inputs.push("text"),
+        },
+        .None => inputs.push("text"),
+    }
+    let seed = bloodpi.providers.openai.ModelSeed {
+        id: id,
+        provider: provider,
+        api: api,
+        base_url: base_url,
+    }
+    let model = bloodpi.providers.openai.Model.new(seed, reasoning, inputs)
+    model.context_window = get_u64_or(value, "contextWindow", model.context_window)
+    model.max_tokens = get_u64_or(value, "maxTokens", model.max_tokens)
+    let cost = match bloodpi.providers.openai.get_value(value, "cost") {
+        .Some(found) => found,
+        .None => bloodpi.core.json.Value.Null,
+    }
+    model.cost = bloodpi.providers.openai.Pricing {
+        input: bloodpi.providers.openai.get_str(cost, "input") ?? "0",
+        output: bloodpi.providers.openai.get_str(cost, "output") ?? "0",
+        cache_read: bloodpi.providers.openai.get_str(cost, "cacheRead") ?? "0",
+        cache_write: bloodpi.providers.openai.get_str(cost, "cacheWrite") ?? "0",
+    }
+    model
+}
+
+priv fn parse_tools(value: bloodpi.core.json.Value) -> Vec<bloodpi.core.agent_loop.AgentTool> {
+    let out: Vec<bloodpi.core.agent_loop.AgentTool> = []
+    let items = value.as_array() ?? []
+    for item in items {
+        let name = find_str(item, "name") ?? ""
+        let description = find_str(item, "description") ?? ""
+        let parameters = match bloodpi.providers.openai.get_value(item, "parameters") {
+            .Some(found) => found,
+            .None => bloodpi.core.json.Value.Null,
+        }
+        let behavior_value = match bloodpi.providers.openai.get_value(item, "behavior") {
+            .Some(found) => found,
+            .None => bloodpi.core.json.Value.Null,
+        }
+        let kind = find_str(behavior_value, "kind") ?? "fixed_text"
+        let text = find_str(behavior_value, "text") ?? ""
+        let behavior = if kind == "error_text" {
+            bloodpi.core.agent_loop.ToolBehavior.ErrorText(text)
+        } else if kind == "abort_after" {
+            bloodpi.core.agent_loop.ToolBehavior.AbortAfterText(text)
+        } else {
+            bloodpi.core.agent_loop.ToolBehavior.FixedText(text)
+        }
+        out.push(bloodpi.core.agent_loop.AgentTool {
+            name: name,
+            description: description,
+            parameters: parameters,
+            behavior: behavior,
+        })
+    }
+    out
+}
+
+priv fn parse_texts(value: bloodpi.core.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let items = value.as_array() ?? []
+    for item in items {
+        out.push(item.as_str() ?? "")
+    }
+    out
+}
+
+priv fn parse_compaction(value: bloodpi.core.json.Value) -> bloodpi.core.compaction.CompactionSettings {
+    let enabled = get_bool_or(value, "enabled", true)
+    let reserve = get_u64_or(value, "reserveTokens", 16384)
+    let keep = get_u64_or(value, "keepRecentTokens", 20000)
+    bloodpi.core.compaction.CompactionSettings {
+        enabled: enabled,
+        reserve_tokens: reserve,
+        keep_recent_tokens: keep,
+    }
+}
+
+priv fn build_config(scenario: bloodpi.core.json.Value, server: MockServer) -> bloodpi.core.agent_loop.AgentConfig {
+    let model_value = match bloodpi.providers.openai.get_value(scenario, "model") {
+        .Some(found) => found,
+        .None => bloodpi.core.json.Value.Null,
+    }
+    let settings_value = match bloodpi.providers.openai.get_value(scenario, "settings") {
+        .Some(found) => found,
+        .None => bloodpi.core.json.Value.Null,
+    }
+    let compaction_value = match bloodpi.providers.openai.get_value(settings_value, "compaction") {
+        .Some(found) => found,
+        .None => bloodpi.core.json.Value.Null,
+    }
+    let options = bloodpi.providers.openai.Options.new("fixture-key")
+    options.transport = Option<bloodpi.providers.openai.TransportOverride>.Some(bloodpi.providers.openai.TransportOverride {
+        connect_host: "127.0.0.1",
+        connect_port: server.port,
+        server_name: "localhost",
+        ca_file: server.ca_file.clone(),
+        timeout_ms: 5000,
+    })
+    let max_delay = get_u64_or(settings_value, "maxAgentDelayMs", 60000)
+    let tools_value = match bloodpi.providers.openai.get_value(scenario, "tools") {
+        .Some(found) => found,
+        .None => bloodpi.core.json.Value.Array([]),
+    }
+    let steering_value = match bloodpi.providers.openai.get_value(scenario, "steering") {
+        .Some(found) => found,
+        .None => bloodpi.core.json.Value.Array([]),
+    }
+    let follow_value = match bloodpi.providers.openai.get_value(scenario, "follow_up") {
+        .Some(found) => found,
+        .None => bloodpi.core.json.Value.Array([]),
+    }
+    bloodpi.core.agent_loop.AgentConfig {
+        model: parse_model(model_value),
+        options: options,
+        system_prompt: "",
+        tools: parse_tools(tools_value),
+        prompt: find_str(scenario, "prompt") ?? "",
+        max_retries: get_u64_or(settings_value, "maxRetries", 0),
+        base_delay_ms: get_u64_or(settings_value, "baseDelayMs", 1),
+        max_retry_delay_ms: Option<u64>.Some(max_delay),
+        compaction: parse_compaction(compaction_value),
+        steering: parse_texts(steering_value),
+        steering_poll: get_u64_or(scenario, "steering_poll", 0),
+        follow_up: parse_texts(follow_value),
+        follow_up_poll: get_u64_or(scenario, "follow_up_poll", 0),
+    }
+}
+
+priv fn write_debug(scenario: str, label: str, value: bloodpi.core.json.Value) needs { std.sys.Fs } fails { TestError } {
+    let path = "/tmp/bloodpi-agent-${label}-${scenario}.json"
+    let text = bloodpi.core.json.stringify(value)
+    let _written = try {
+        bloodpi.core.fs.write_text(path, "${text}\n")?
+    } catch {
+        bloodpi.core.fs.Error { detail, .. } => fail TestError { message: "write ${path}: ${detail}" },
+    }
+}
+
+priv fn load_json(path: str) -> bloodpi.core.json.Value needs { std.sys.Fs } fails { TestError } {
+    let text = try {
+        bloodpi.core.fs.read_text(path)?
+    } catch {
+        bloodpi.core.fs.Error { detail, .. } => fail TestError { message: "read ${path}: ${detail}" },
+    }
+    try {
+        bloodpi.core.json.parse(text)?
+    } catch {
+        bloodpi.core.json.Error { .. } => fail TestError { message: "invalid JSON ${path}" },
+    }
+}
+
+priv fn run_agent_artifact(mut session: bloodpi.core.session.Session, config: bloodpi.core.agent_loop.AgentConfig) -> (bool, bloodpi.core.json.Value) needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let ok = true
+    let events = bloodpi.core.json.Value.Array([])
+    let usage = bloodpi.core.json.Value.Null
+    let run = try {
+        Option<bloodpi.core.agent_loop.AgentRunResult>.Some(bloodpi.core.agent_loop.run_agent(mut session, config)?)
+    } catch {
+        bloodpi.core.session.Error { .. } => Option<bloodpi.core.agent_loop.AgentRunResult>.None,
+    }
+    match run {
+        .Some(result) => {
+            events = bloodpi.core.json.Value.Array(result.events.clone())
+            usage = bloodpi.core.agent_loop.usage_totals_json(result.usage)
+        },
+        .None => {
+            ok = false
+        },
+    }
+    let branch = bloodpi.core.session.Session.branch(session, Option<str>.None)
+    let artifact = bloodpi.core.json.Object.new()
+    put(mut artifact, "events", events)
+    put(mut artifact, "sessionEntries", bloodpi.core.json.Value.Array(branch.clone()))
+    put(mut artifact, "usage", usage)
+    (ok, bloodpi.core.json.Value.Object(artifact))
+}
+
+test "agent loop fixtures match reference goldens" {
+    provide { std.sys.Host } {
+        let scenarios = fixture_scenarios()?
+        for scenario in scenarios {
+            let name = find_str(scenario, "name") ?? ""
+            let session = try {
+                bloodpi.core.session.Session.create("/work/agent", "sess-${name}", "2025-01-01T00:00:00.000Z", Option<str>.None)?
+            } catch {
+                bloodpi.core.session.Error { .. } => fail TestError { message: "session create failed for ${name}" },
+            }
+            let server = start_mock(name)?
+            let config = build_config(scenario, server)
+            let outcome = run_agent_artifact(mut session, config)
+            let stopped = stop_mock(move server)
+            let run_ok = match outcome { (ok, _) => ok }
+            let artifact = match outcome { (_, value) => value.clone() }
+            assert stopped_cleanly(stopped)
+            let log_value = load_json("/tmp/bloodpi-agent-${name}.log")?
+            let wire_ok = get_bool_or(log_value, "ok", false)
+            let served = get_u64_or(log_value, "served", 0)
+            let expected = get_u64_or(log_value, "expected", 0)
+            write_debug(name, "log", log_value)?
+            write_debug(name, "actual", artifact)?
+            assert run_ok
+            assert wire_ok
+            assert served == expected
+        }
+    }
+}

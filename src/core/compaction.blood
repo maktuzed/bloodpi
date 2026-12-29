@@ -1,0 +1,815 @@
+namespace bloodpi.core.compaction
+
+// Compaction trigger and preparation logic following pi-coding-agent 1.12.0
+// compaction semantics: context-window threshold, overflow detection and
+// cut-point selection over the session projection.
+
+const ESTIMATED_IMAGE_CHARS: u64 = 4800
+const TOOL_RESULT_MAX_CHARS: u64 = 2000
+
+@derive(Copy)
+pub struct CompactionSettings {
+    pub enabled: bool,
+    pub reserve_tokens: u64,
+    pub keep_recent_tokens: u64,
+}
+
+pub struct CompactionPreparation {
+    pub first_kept_entry_id: str,
+    pub messages_to_summarize: Vec<bloodpi.core.json.Value>,
+    pub turn_prefix_messages: Vec<bloodpi.core.json.Value>,
+    pub is_split_turn: bool,
+    pub tokens_before: u64,
+    pub previous_summary: Option<str>,
+}
+
+@derive(Copy)
+pub struct EstimateContext {
+    pub tokens: u64,
+    pub usage_tokens: u64,
+    pub last_usage_index: Option<u64>,
+    pub trailing_tokens: u64,
+}
+
+const SUMMARIZATION_SYSTEM_PROMPT: str = "You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.\n\nDo NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary."
+
+const SUMMARIZATION_PROMPT: str = "The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.\n\nUse this EXACT format:\n\n## Goal\n[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned by user]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Current work]\n\n### Blocked\n- [Issues preventing progress, if any]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Next Steps\n1. [Ordered list of what should happen next]\n\n## Critical Context\n- [Any data, examples, or references needed to continue]\n- [Or \"(none)\" if not applicable]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages."
+
+const UPDATE_SUMMARIZATION_PROMPT: str = "The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.\n\nUpdate the existing structured summary with new information. RULES:\n- PRESERVE all existing information from the previous summary\n- ADD new progress, decisions, and context from the new messages\n- UPDATE the Progress section: move items from \"In Progress\" to \"Done\" when completed\n- UPDATE \"Next Steps\" based on what was accomplished\n- PRESERVE exact file paths, function names, and error messages\n- If something is no longer relevant, you may remove it\n\nUse this EXACT format:\n\n## Goal\n[Preserve existing goals, add new ones if the task expanded]\n\n## Constraints & Preferences\n- [Preserve existing, add new ones discovered]\n\n## Progress\n### Done\n- [x] [Include previously done items AND newly completed items]\n\n### In Progress\n- [ ] [Current work - update based on progress]\n\n### Blocked\n- [Current blockers - remove if resolved]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale] (preserve all previous, add new)\n\n## Next Steps\n1. [Update based on current state]\n\n## Critical Context\n- [Preserve important context, add new if needed]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages."
+
+const TURN_PREFIX_SUMMARIZATION_PROMPT: str = "The messages above are earlier context from an ongoing conversation. Later messages are stored separately and do not need to be reconstructed.\n\nCreate a concise checkpoint of the user's request and the progress shown above. This checkpoint will be placed before the later messages so the conversation can continue with the necessary context.\n\n## Original Request\n[What did the user ask for?]\n\n## Progress So Far\n- [Key decisions and work completed in these messages]\n\n## Context Needed to Continue\n- [Information from these messages needed to understand the later work]\n\nOnly summarize information explicitly present above. Do not infer or recreate later messages."
+
+priv fn get_str(value: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match bloodpi.core.json.Value.get(value, key) {
+        .Some(found) => found.as_str(),
+        .None => Option<str>.None,
+    }
+}
+
+priv fn get_u64(value: bloodpi.core.json.Value, key: str) -> Option<u64> {
+    match bloodpi.core.json.Value.get(value, key) {
+        .Some(found) => bloodpi.core.config.value_u64(found),
+        .None => Option<u64>.None,
+    }
+}
+
+priv fn get_field(value: bloodpi.core.json.Value, key: str) -> bloodpi.core.json.Value {
+    match bloodpi.core.json.Value.get(value, key) {
+        .Some(found) => found,
+        .None => bloodpi.core.json.Value.Null,
+    }
+}
+
+priv fn role_of(message: bloodpi.core.json.Value) -> str {
+    get_str(message, "role") ?? ""
+}
+
+priv fn text_of_content(content: bloodpi.core.json.Value) -> str {
+    match content {
+        bloodpi.core.json.Value.String(text) => text.clone(),
+        bloodpi.core.json.Value.Array(items) => {
+            let out = ""
+            for i in 0..items.len() {
+                let item = items[i]
+                if get_str(item, "type") == .Some("text") {
+                    out = "${out}${get_str(item, "text") ?? ""}"
+                }
+            }
+            out
+        },
+        _ => "",
+    }
+}
+
+priv fn content_chars(content: bloodpi.core.json.Value) -> u64 {
+    match content {
+        bloodpi.core.json.Value.String(text) => text.len(),
+        bloodpi.core.json.Value.Array(items) => {
+            let total: u64 = 0
+            for i in 0..items.len() {
+                let item = items[i]
+                let kind = get_str(item, "type") ?? ""
+                if kind == "text" {
+                    total = total + (get_str(item, "text") ?? "").len()
+                } else if kind == "image" {
+                    total = total + ESTIMATED_IMAGE_CHARS
+                }
+            }
+            total
+        },
+        _ => 0,
+    }
+}
+
+pub fn estimate_tokens(message: bloodpi.core.json.Value) -> u64 {
+    let role = role_of(message)
+    if role == "system" {
+        let chars: u64 = match bloodpi.core.json.Value.get(message, "content") {
+            .Some(content) => content_chars(content),
+            .None => 0,
+        }
+        let total = chars
+        match bloodpi.core.json.Value.get(message, "sections") {
+            .Some(bloodpi.core.json.Value.Object(sections)) => {
+                for i in 0..sections.keys.len() {
+                    match sections.values[i].as_str() {
+                        .Some(text) => {
+                            total = total + text.len()
+                        },
+                        .None => (),
+                    }
+                }
+            },
+            _ => (),
+        }
+        match bloodpi.core.json.Value.get(message, "toolsAdded") {
+            .Some(tools) => {
+                total = total + bloodpi.core.json.stringify(tools).len()
+            },
+            .None => (),
+        }
+        return (total + 3) / 4
+    }
+    if role == "assistant" {
+        let chars: u64 = 0
+        match bloodpi.core.json.Value.get(message, "content") {
+            .Some(bloodpi.core.json.Value.Array(items)) => {
+                for i in 0..items.len() {
+                    let block = items[i]
+                    let kind = get_str(block, "type") ?? ""
+                    if kind == "text" {
+                        chars = chars + (get_str(block, "text") ?? "").len()
+                    } else if kind == "thinking" {
+                        chars = chars + (get_str(block, "thinking") ?? "").len()
+                    } else if kind == "toolCall" {
+                        let name = get_str(block, "name") ?? ""
+                        let args = match bloodpi.core.json.Value.get(block, "arguments") {
+                            .Some(found) => found,
+                            .None => bloodpi.core.json.Value.Null,
+                        }
+                        chars = chars + name.len() + bloodpi.core.json.stringify(args).len()
+                    }
+                }
+            },
+            _ => (),
+        }
+        return (chars + 3) / 4
+    }
+    if role == "compactionSummary" || role == "branchSummary" {
+        return ((get_str(message, "summary") ?? "").len() + 3) / 4
+    }
+    if role == "bashExecution" {
+        match bloodpi.core.json.Value.get(message, "excludeFromContext") {
+            .Some(flag) => {
+                if flag.as_bool() ?? false {
+                    return 0
+                }
+            },
+            .None => (),
+        }
+        let chars = (get_str(message, "command") ?? "").len() + (get_str(message, "output") ?? "").len()
+        return (chars + 3) / 4
+    }
+    let chars: u64 = match bloodpi.core.json.Value.get(message, "content") {
+        .Some(content) => content_chars(content),
+        .None => 0,
+    }
+    (chars + 3) / 4
+}
+
+pub fn estimate_messages_tokens(messages: Vec<bloodpi.core.json.Value>) -> u64 {
+    let total: u64 = 0
+    for i in 0..messages.len() {
+        total = total + estimate_tokens(messages[i])
+    }
+    total
+}
+
+pub fn calculate_context_tokens(usage: bloodpi.core.json.Value) -> u64 {
+    let total = get_u64(usage, "totalTokens") ?? 0
+    if total > 0 {
+        return total
+    }
+    let input = get_u64(usage, "input") ?? 0
+    let output = get_u64(usage, "output") ?? 0
+    let cache_read = get_u64(usage, "cacheRead") ?? 0
+    let cache_write = get_u64(usage, "cacheWrite") ?? 0
+    input + output + cache_read + cache_write
+}
+
+priv fn assistant_usable_usage(message: bloodpi.core.json.Value) -> Option<bloodpi.core.json.Value> {
+    if role_of(message) != "assistant" {
+        return Option<bloodpi.core.json.Value>.None
+    }
+    let stop = get_str(message, "stopReason") ?? ""
+    if stop == "aborted" || stop == "error" {
+        return Option<bloodpi.core.json.Value>.None
+    }
+    match bloodpi.core.json.Value.get(message, "usage") {
+        .Some(usage) => {
+            if calculate_context_tokens(usage) > 0 {
+                return Option<bloodpi.core.json.Value>.Some(usage)
+            }
+            Option<bloodpi.core.json.Value>.None
+        },
+        .None => Option<bloodpi.core.json.Value>.None,
+    }
+}
+
+pub fn estimate_context_tokens(messages: Vec<bloodpi.core.json.Value>) -> EstimateContext {
+    let found: Option<u64> = .None
+    let i = messages.len()
+    while i > 0 {
+        i = i - 1
+        if assistant_usable_usage(messages[i]).is_some() {
+            found = .Some(i)
+            break
+        }
+    }
+    match found {
+        .None => {
+            let pure = estimate_messages_tokens(messages)
+            EstimateContext { tokens: pure, usage_tokens: 0, last_usage_index: .None, trailing_tokens: pure }
+        },
+        .Some(index) => {
+            let usage_tokens = match assistant_usable_usage(messages[index]) {
+                .Some(usage) => calculate_context_tokens(usage),
+                .None => 0,
+            }
+            let trailing: u64 = 0
+            for j in index + 1..messages.len() {
+                trailing = trailing + estimate_tokens(messages[j])
+            }
+            EstimateContext { tokens: usage_tokens + trailing, usage_tokens: usage_tokens, last_usage_index: .Some(index), trailing_tokens: trailing }
+        },
+    }
+}
+
+pub fn should_compact(context_tokens: u64, context_window: u64, settings: CompactionSettings) -> bool {
+    if !settings.enabled || context_window == 0 {
+        return false
+    }
+    if context_tokens > context_window - settings.reserve_tokens {
+        return true
+    }
+    false
+}
+
+priv fn overflow_pattern(text: str) -> bool {
+    let lower = std.text.lower(text)
+    if std.text.contains(lower, "rate limit") || std.text.contains(lower, "too many requests") {
+        return false
+    }
+    if std.text.starts_with(lower, "throttling error:") || std.text.starts_with(lower, "service unavailable:") {
+        return false
+    }
+    let patterns: Vec<str> = [
+        "prompt is too long",
+        "prompt too long",
+        "prompt exceeds max length",
+        "request_too_large",
+        "decoded body exceeds",
+        "input is too long for requested model",
+        "exceeds the context window",
+        "maximum context length",
+        "context window exceeded",
+        "input token count",
+        "maximum prompt length is",
+        "reduce the length of the messages",
+        "maximum allowed input length",
+        "longer than the model's context length",
+        "longer than the model’s context length",
+        "exceeds the limit of",
+        "exceeds the available context size",
+        "greater than the context length",
+        "context window exceeds limit",
+        "exceeded model token limit",
+        "too large for model with",
+        "configured context size is",
+        "model_context_window_exceeded",
+        "prompt too long; exceeded",
+        "range of input length should be",
+        "context_length_exceeded",
+        "context length exceeded",
+        "too many tokens",
+        "token limit exceeded",
+    ]
+    for i in 0..patterns.len() {
+        if std.text.contains(lower, patterns[i]) {
+            return true
+        }
+    }
+    if std.text.starts_with(lower, "413") || std.text.contains(lower, "api error (413)") || std.text.contains(lower, "error (413)") {
+        return true
+    }
+    false
+}
+
+fn input_tokens(message: bloodpi.core.json.Value) -> u64 {
+    match bloodpi.core.json.Value.get(message, "usage") {
+        .Some(usage) => (get_u64(usage, "input") ?? 0) + (get_u64(usage, "cacheRead") ?? 0),
+        .None => 0,
+    }
+}
+
+fn output_tokens(message: bloodpi.core.json.Value) -> u64 {
+    match bloodpi.core.json.Value.get(message, "usage") {
+        .Some(usage) => get_u64(usage, "output") ?? 0,
+        .None => 0,
+    }
+}
+
+pub fn is_context_overflow(message: bloodpi.core.json.Value, context_window: u64) -> bool {
+    let stop = get_str(message, "stopReason") ?? ""
+    if stop == "error" {
+        let error_message = get_str(message, "errorMessage") ?? ""
+        if error_message.len() > 0 && overflow_pattern(error_message) {
+            return true
+        }
+    }
+    if context_window > 0 && stop == "stop" {
+        if input_tokens(message) > context_window {
+            return true
+        }
+    }
+    if context_window > 0 && stop == "length" && output_tokens(message) == 0 {
+        if input_tokens(message) * 100 >= context_window * 99 {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_recoverable_length(message: bloodpi.core.json.Value, desired_max_output: u64) -> bool {
+    if (get_str(message, "stopReason") ?? "") != "length" {
+        return false
+    }
+    desired_max_output > 0 && output_tokens(message) < desired_max_output
+}
+
+fn entry_type(entry: bloodpi.core.json.Value) -> str {
+    get_str(entry, "type") ?? ""
+}
+
+fn entry_id(entry: bloodpi.core.json.Value) -> str {
+    get_str(entry, "id") ?? ""
+}
+
+fn message_role(message: bloodpi.core.json.Value) -> str {
+    get_str(message, "role") ?? ""
+}
+
+fn is_turn_start_message(message: bloodpi.core.json.Value) -> bool {
+    let role = message_role(message)
+    role == "user" || role == "bashExecution" || role == "custom" || role == "branchSummary" || role == "compactionSummary"
+}
+
+fn is_cut_point_message(message: bloodpi.core.json.Value) -> bool {
+    let role = message_role(message)
+    role == "user" || role == "assistant" || role == "bashExecution" || role == "custom" || role == "branchSummary" || role == "compactionSummary"
+}
+
+fn projected_entry_has_cut_point(entry: bloodpi.core.session.ProjectedEntry) -> bool {
+    if entry_type(entry.source_entry) == "compaction" {
+        return false
+    }
+    for i in 0..entry.messages.len() {
+        if is_cut_point_message(entry.messages[i]) {
+            return true
+        }
+    }
+    false
+}
+
+fn projected_entry_is_turn_start(entry: bloodpi.core.session.ProjectedEntry) -> bool {
+    if entry_type(entry.source_entry) == "compaction" {
+        return false
+    }
+    for i in 0..entry.messages.len() {
+        if is_turn_start_message(entry.messages[i]) {
+            return true
+        }
+    }
+    false
+}
+
+fn message_visible(message: bloodpi.core.json.Value) -> bool {
+    let role = message_role(message)
+    role != "system"
+}
+
+fn messages_for_compaction(entry: bloodpi.core.session.ProjectedEntry) -> Vec<bloodpi.core.json.Value> {
+    let out: Vec<bloodpi.core.json.Value> = []
+    if entry_type(entry.source_entry) == "compaction" {
+        return out
+    }
+    for i in 0..entry.messages.len() {
+        if message_visible(entry.messages[i]) {
+            out.push(entry.messages[i].clone())
+        }
+    }
+    out
+}
+
+fn entry_estimate(entry: bloodpi.core.session.ProjectedEntry) -> u64 {
+    let total: u64 = 0
+    for i in 0..entry.messages.len() {
+        total = total + estimate_tokens(entry.messages[i])
+    }
+    total
+}
+
+fn find_turn_start_index(entries: Vec<bloodpi.core.session.ProjectedEntry>, from_index: u64, start_index: u64) -> Option<u64> {
+    let i = from_index + 1
+    while i > start_index {
+        i = i - 1
+        if projected_entry_is_turn_start(entries[i]) {
+            return Option<u64>.Some(i)
+        }
+    }
+    Option<u64>.None
+}
+
+fn current_system_message(messages: Vec<bloodpi.core.json.Value>) -> Option<bloodpi.core.json.Value> {
+    for i in 0..messages.len() {
+        if message_role(messages[i]) == "system" {
+            return Option<bloodpi.core.json.Value>.Some(messages[i].clone())
+        }
+    }
+    Option<bloodpi.core.json.Value>.None
+}
+
+fn estimate_projected_context_tokens(projection: bloodpi.core.session.Projection, path_entries: Vec<bloodpi.core.json.Value>) -> u64 {
+    let estimate = estimate_context_tokens(projection.messages)
+    match estimate.last_usage_index {
+        .None => {
+            let total: u64 = 0
+            match current_system_message(projection.messages) {
+                .Some(system) => {
+                    total = total + estimate_tokens(system)
+                },
+                .None => (),
+            }
+            for i in 0..projection.messages.len() {
+                if message_role(projection.messages[i]) != "system" {
+                    total = total + estimate_tokens(projection.messages[i])
+                }
+            }
+            total
+        },
+        .Some(usage_index) => {
+            let projected_index: u64 = 0
+            let usage_entry_id = ""
+            for i in 0..projection.entries.len() {
+                let next = projected_index + projection.entries[i].messages.len()
+                if usage_index < next && usage_entry_id.len() == 0 {
+                    usage_entry_id = entry_id(projection.entries[i].source_entry)
+                }
+                projected_index = next
+            }
+            let usage_entry_index: Option<u64> = .None
+            if usage_entry_id.len() > 0 {
+                let found_index = false
+                for i in 0..path_entries.len() {
+                    if !found_index && entry_id(path_entries[i]) == usage_entry_id {
+                        usage_entry_index = Option<u64>.Some(i)
+                        found_index = true
+                    }
+                }
+            }
+            let latest_invalidating: Option<u64> = .None
+            let j = path_entries.len()
+            while j > 0 {
+                j = j - 1
+                let kind = entry_type(path_entries[j])
+                if kind == "context_edit" || kind == "compaction" {
+                    latest_invalidating = Option<u64>.Some(j)
+                    break
+                }
+            }
+            let usage_post: bool = false
+            match usage_entry_index {
+                .Some(usage_at) => {
+                    usage_post = match latest_invalidating {
+                        .Some(invalid_at) => usage_at > invalid_at,
+                        .None => true,
+                    }
+                },
+                .None => (),
+            }
+            if usage_post {
+                return estimate.tokens
+            }
+            let total: u64 = 0
+            match current_system_message(projection.messages) {
+                .Some(system) => {
+                    total = total + estimate_tokens(system)
+                },
+                .None => (),
+            }
+            for i in 0..projection.messages.len() {
+                if message_role(projection.messages[i]) != "system" {
+                    total = total + estimate_tokens(projection.messages[i])
+                }
+            }
+            total
+        },
+    }
+}
+
+pub fn prepare_compaction(path_entries: Vec<bloodpi.core.json.Value>, settings: CompactionSettings) -> Option<CompactionPreparation> {
+    if path_entries.len() == 0 {
+        return Option<CompactionPreparation>.None
+    }
+    let last = path_entries[path_entries.len() - 1]
+    if entry_type(last) == "compaction" {
+        return Option<CompactionPreparation>.None
+    }
+    let projection = bloodpi.core.session.build_projection_for_path(path_entries)
+    let entries = projection.entries
+    let prev_index: Option<u64> = .None
+    for i in 0..entries.len() {
+        if entry_type(entries[i].source_entry) == "compaction" && entries[i].messages.len() > 0 {
+            prev_index = .Some(i)
+            break
+        }
+    }
+    let previous_summary: Option<str> = .None
+    let boundary_start: u64 = 0
+    match prev_index {
+        .Some(index) => {
+            previous_summary = get_str(entries[index].source_entry, "summary")
+            boundary_start = index + 1
+        },
+        .None => (),
+    }
+    let boundary_end = entries.len()
+    let tokens_before = estimate_projected_context_tokens(projection, path_entries)
+    let cut_points: Vec<u64> = []
+    for i in boundary_start..boundary_end {
+        if projected_entry_has_cut_point(entries[i]) {
+            cut_points.push(i)
+        }
+    }
+    let cut_index = boundary_start
+    let turn_start_index: Option<u64> = .None
+    let is_split_turn = false
+    if cut_points.len() > 0 {
+        cut_index = cut_points[0]
+        let accumulated: u64 = 0
+        let exceeded_budget = false
+        let i = boundary_end
+        while i > boundary_start && !exceeded_budget {
+            i = i - 1
+            let message_tokens = entry_estimate(entries[i])
+            if message_tokens == 0 {
+                continue
+            }
+            accumulated = accumulated + message_tokens
+            if accumulated >= settings.keep_recent_tokens {
+                exceeded_budget = true
+                cut_index = cut_points[cut_points.len() - 1]
+                for j in 0..cut_points.len() {
+                    if cut_points[j] >= i {
+                        cut_index = cut_points[j]
+                        break
+                    }
+                }
+            }
+        }
+        // A recovery attempt and its omission edits are context-invisible after
+        // the last visible input. Advance only for a closed suffix containing an
+        // omitted assistant attempt.
+        let suffix_has_omitted_assistant = false
+        let suffix_has_external_replacement = false
+        let suffix_ok = true
+        let omitted_ids: Vec<str> = []
+        for i in cut_index + 1..boundary_end {
+            let entry = entries[i]
+            let kind = entry_type(entry.source_entry)
+            let intrinsically_visible = kind != "context_edit" && bloodpi.core.session.session_entry_to_context_messages(entry.source_entry).len() > 0
+            let is_omitted = intrinsically_visible && entry.messages.len() == 0
+            if is_omitted {
+                omitted_ids.push(entry_id(entry.source_entry))
+            }
+            if !intrinsically_visible {
+                let is_edit = kind == "context_edit"
+                let replacement_present = is_edit && match bloodpi.core.json.Value.get(entry.source_entry, "replacement") {
+                    .Some(replacement) => !replacement.as_null(),
+                    .None => false,
+                }
+                if replacement_present {
+                    let target = get_str(entry.source_entry, "targetId") ?? ""
+                    let in_omitted = false
+                    for j in 0..omitted_ids.len() {
+                        if omitted_ids[j] == target {
+                            in_omitted = true
+                        }
+                    }
+                    if !in_omitted {
+                        suffix_has_external_replacement = true
+                    }
+                }
+            }
+            if kind == "compaction" {
+                suffix_ok = false
+            }
+            if intrinsically_visible && !is_omitted {
+                suffix_ok = false
+            }
+            if kind == "message" {
+                match bloodpi.core.json.Value.get(entry.source_entry, "message") {
+                    .Some(message) => {
+                        if message_role(message) == "assistant" && is_omitted {
+                            suffix_has_omitted_assistant = true
+                        }
+                    },
+                    .None => (),
+                }
+            }
+        }
+        if exceeded_budget && !suffix_has_external_replacement && suffix_has_omitted_assistant && suffix_ok {
+            cut_index = cut_index + 1
+        }
+        while cut_index > boundary_start {
+            let previous = entries[cut_index - 1]
+            if entry_type(previous.source_entry) == "compaction" || previous.messages.len() > 0 {
+                break
+            }
+            cut_index = cut_index - 1
+        }
+        let starts_turn = projected_entry_is_turn_start(entries[cut_index])
+        if !starts_turn {
+            match find_turn_start_index(entries, cut_index, boundary_start) {
+                .Some(index) => {
+                    turn_start_index = Option<u64>.Some(index)
+                    is_split_turn = true
+                },
+                .None => (),
+            }
+        }
+    }
+    if entries.len() == 0 || cut_index >= entries.len() {
+        return Option<CompactionPreparation>.None
+    }
+    let first_kept_entry_id = entry_id(entries[cut_index].source_entry)
+    if first_kept_entry_id.len() == 0 {
+        return Option<CompactionPreparation>.None
+    }
+    let history_end = cut_index
+    if is_split_turn {
+        match turn_start_index {
+            .Some(index) => {
+                history_end = index
+            },
+            .None => (),
+        }
+    }
+    let messages_to_summarize: Vec<bloodpi.core.json.Value> = []
+    for i in boundary_start..history_end {
+        let item = messages_for_compaction(entries[i])
+        for j in 0..item.len() {
+            messages_to_summarize.push(item[j].clone())
+        }
+    }
+    let turn_prefix_messages: Vec<bloodpi.core.json.Value> = []
+    if is_split_turn {
+        match turn_start_index {
+            .Some(index) => {
+                for i in index..cut_index {
+                    let item = messages_for_compaction(entries[i])
+                    for j in 0..item.len() {
+                        turn_prefix_messages.push(item[j].clone())
+                    }
+                }
+            },
+            .None => (),
+        }
+    }
+    if messages_to_summarize.len() == 0 && turn_prefix_messages.len() == 0 {
+        return Option<CompactionPreparation>.None
+    }
+    Option<CompactionPreparation>.Some(CompactionPreparation {
+        first_kept_entry_id: first_kept_entry_id,
+        messages_to_summarize: messages_to_summarize,
+        turn_prefix_messages: turn_prefix_messages,
+        is_split_turn: is_split_turn,
+        tokens_before: tokens_before,
+        previous_summary: previous_summary,
+    })
+}
+
+pub fn summarization_system_prompt() -> str {
+    SUMMARIZATION_SYSTEM_PROMPT
+}
+
+fn truncate_summary_text(text: str, max_chars: u64) -> str {
+    if text.len() <= max_chars {
+        return text.clone()
+    }
+    let kept = text[0..max_chars].clone()
+    let removed = text.len() - max_chars
+    "${kept}\n\n[... ${removed} more characters truncated]"
+}
+
+pub fn serialize_conversation(messages: Vec<bloodpi.core.json.Value>) -> str {
+    let parts: Vec<str> = []
+    for i in 0..messages.len() {
+        let message = messages[i]
+        let role = message_role(message)
+        if role == "user" {
+            let content = match bloodpi.core.json.Value.get(message, "content") {
+                .Some(value) => text_of_content(value),
+                .None => "",
+            }
+            if content.len() > 0 {
+                parts.push("[User]: ${content}")
+            }
+        } else if role == "assistant" {
+            let tool_calls: Vec<str> = []
+            let text_present = false
+            let content_items: Vec<bloodpi.core.json.Value> = match bloodpi.core.json.Value.get(message, "content") {
+                .Some(bloodpi.core.json.Value.Array(items)) => items.clone(),
+                _ => [],
+            }
+            for j in 0..content_items.len() {
+                let block = content_items[j]
+                let block_type = get_str(block, "type") ?? ""
+                if block_type == "toolCall" {
+                    let name = get_str(block, "name") ?? ""
+                    let args = match bloodpi.core.json.Value.get(block, "arguments") {
+                        .Some(value) => value,
+                        .None => bloodpi.core.json.Value.Null,
+                    }
+                    let arg_parts: Vec<str> = []
+                    match args {
+                        bloodpi.core.json.Value.Object(obj) => {
+                            for k in 0..obj.keys.len() {
+                                let rendered = bloodpi.core.json.stringify(obj.values[k].clone())
+                                arg_parts.push("${obj.keys[k]}=${rendered}")
+                            }
+                        },
+                        _ => (),
+                    }
+                    tool_calls.push("${name}(${std.text.join(arg_parts, ", ")})")
+                } else if block_type == "text" {
+                    text_present = true
+                }
+            }
+            if text_present {
+                let text = text_of_content(get_field(message, "content"))
+                parts.push("[Assistant]: ${text}")
+            }
+            if tool_calls.len() > 0 {
+                parts.push("[Assistant tool calls]: ${std.text.join(tool_calls, "; ")}")
+            }
+        } else if role == "toolResult" {
+            let content = match bloodpi.core.json.Value.get(message, "content") {
+                .Some(value) => text_of_content(value),
+                .None => "",
+            }
+            if content.len() > 0 {
+                parts.push("[Tool result]: ${truncate_summary_text(content, TOOL_RESULT_MAX_CHARS)}")
+            }
+        }
+    }
+    std.text.join(parts, "\n\n")
+}
+
+pub fn summary_prompt(messages: Vec<bloodpi.core.json.Value>, previous_summary: Option<str>, custom_instructions: Option<str>) -> str {
+    let base = match previous_summary {
+        .Some(_) => UPDATE_SUMMARIZATION_PROMPT,
+        .None => SUMMARIZATION_PROMPT,
+    }
+    match custom_instructions {
+        .Some(instructions) => {
+            if instructions.len() > 0 {
+                base = "${base}\n\nAdditional focus: ${instructions}"
+            }
+        },
+        .None => (),
+    }
+    let conversation = serialize_conversation(messages)
+    let out = "<conversation>\n${conversation}\n</conversation>\n\n"
+    match previous_summary {
+        .Some(summary) => {
+            out = "${out}<previous-summary>\n${summary}\n</previous-summary>\n\n"
+        },
+        .None => (),
+    }
+    "${out}${base}"
+}
+
+pub fn turn_prefix_prompt(messages: Vec<bloodpi.core.json.Value>, custom_instructions: Option<str>) -> str {
+    let conversation = serialize_conversation(messages)
+    let base = "# Conversation\n${conversation}\n\n# Instructions\n${TURN_PREFIX_SUMMARIZATION_PROMPT}"
+    match custom_instructions {
+        .Some(instructions) => {
+            if instructions.len() > 0 {
+                return "${base}\n\nAdditional focus: ${instructions}"
+            }
+        },
+        .None => (),
+    }
+    base
+}

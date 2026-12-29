@@ -1,0 +1,586 @@
+[
+  {
+    "name": "multi_step_tool_loop",
+    "description": "Two-step tool loop with one tool result and a final assistant answer.",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "prompt": "Please read spec.md",
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file from disk.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        "behavior": {
+          "kind": "fixed_text",
+          "text": "Spec text"
+        }
+      }
+    ],
+    "steering": [],
+    "steering_poll": 0,
+    "follow_up": [],
+    "follow_up_poll": 0,
+    "tool_execution": "sequential",
+    "settings": {
+      "maxRetries": 0,
+      "baseDelayMs": 1,
+      "maxAgentDelayMs": 10,
+      "compaction": {
+        "enabled": true,
+        "reserveTokens": 16384,
+        "keepRecentTokens": 20000
+      }
+    },
+    "responses": [
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_agent_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_agent_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_read_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"spec.md\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_agent_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_agent_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":10,\"total_tokens\":60}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_agent_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_agent_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Spec says hi.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_agent_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_agent_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":70,\"completion_tokens\":5,\"total_tokens\":75}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "tool_error_loop",
+    "description": "A tool returns an error result; the loop reports it to the model and finishes with a clean final answer.",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "prompt": "Run failing tool",
+    "tools": [
+      {
+        "name": "fail_tool",
+        "label": "fail_tool",
+        "description": "Fail safely.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "behavior": {
+          "kind": "error_text",
+          "text": "Tool failed safely"
+        }
+      }
+    ],
+    "steering": [],
+    "steering_poll": 0,
+    "follow_up": [],
+    "follow_up_poll": 0,
+    "tool_execution": "sequential",
+    "settings": {
+      "maxRetries": 0,
+      "baseDelayMs": 1,
+      "maxAgentDelayMs": 10,
+      "compaction": {
+        "enabled": true,
+        "reserveTokens": 16384,
+        "keepRecentTokens": 20000
+      }
+    },
+    "responses": [
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_toolerr_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_toolerr_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_fail_1\",\"type\":\"function\",\"function\":{\"name\":\"fail_tool\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_toolerr_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_toolerr_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":8,\"total_tokens\":48}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_toolerr_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_toolerr_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Recovered from tool error\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_toolerr_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_toolerr_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":5,\"total_tokens\":65}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "steering_follow_up",
+    "description": "Steering message delivered after the first tool turn, then a follow-up turn after the agent would stop.",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "prompt": "Start work",
+    "tools": [
+      {
+        "name": "queue_tool",
+        "description": "Run queued work.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "behavior": {
+          "kind": "fixed_text",
+          "text": "queued"
+        }
+      }
+    ],
+    "steering": [
+      "Steer now"
+    ],
+    "steering_poll": 2,
+    "follow_up": [
+      "Follow up later"
+    ],
+    "follow_up_poll": 1,
+    "tool_execution": "sequential",
+    "settings": {
+      "maxRetries": 0,
+      "baseDelayMs": 1,
+      "maxAgentDelayMs": 10,
+      "compaction": {
+        "enabled": true,
+        "reserveTokens": 16384,
+        "keepRecentTokens": 20000
+      }
+    },
+    "responses": [
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_steer_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_queue_1\",\"type\":\"function\",\"function\":{\"name\":\"queue_tool\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":5,\"total_tokens\":25}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_steer_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Handled tool\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":5,\"total_tokens\":35}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_steer_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Follow up done\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_steer_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":5,\"total_tokens\":45}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "abort_during_tools",
+    "description": "Abort during first tool execution: second tool fails with Operation aborted and the next assistant response is aborted without a provider fetch.",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "prompt": "Stop now",
+    "tools": [
+      {
+        "name": "stop_tool",
+        "description": "Stop the run.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "behavior": {
+          "kind": "abort_after",
+          "text": "stopped"
+        }
+      },
+      {
+        "name": "next_tool",
+        "description": "Run after stop.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "behavior": {
+          "kind": "fixed_text",
+          "text": "next"
+        }
+      }
+    ],
+    "steering": [],
+    "steering_poll": 0,
+    "follow_up": [],
+    "follow_up_poll": 0,
+    "tool_execution": "sequential",
+    "settings": {
+      "maxRetries": 1,
+      "baseDelayMs": 1,
+      "maxAgentDelayMs": 10,
+      "compaction": {
+        "enabled": true,
+        "reserveTokens": 16384,
+        "keepRecentTokens": 20000
+      }
+    },
+    "responses": [
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_abort_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_abort_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_stop_1\",\"type\":\"function\",\"function\":{\"name\":\"stop_tool\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_abort_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_next_1\",\"type\":\"function\",\"function\":{\"name\":\"next_tool\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_abort_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_abort_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":25,\"completion_tokens\":6,\"total_tokens\":31}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "retry_then_success",
+    "description": "Transient HTTP 500 fails once, recovery context edit omits the failed assistant, retry succeeds.",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 128000,
+      "maxTokens": 16384
+    },
+    "prompt": "Retry me",
+    "tools": [
+      {
+        "name": "idle_tool",
+        "description": "Do nothing useful.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "behavior": {
+          "kind": "fixed_text",
+          "text": "idle"
+        }
+      }
+    ],
+    "steering": [],
+    "steering_poll": 0,
+    "follow_up": [],
+    "follow_up_poll": 0,
+    "tool_execution": "sequential",
+    "settings": {
+      "maxRetries": 2,
+      "baseDelayMs": 1,
+      "maxAgentDelayMs": 10,
+      "compaction": {
+        "enabled": true,
+        "reserveTokens": 16384,
+        "keepRecentTokens": 20000
+      }
+    },
+    "responses": [
+      {
+        "status": 500,
+        "contentType": "application/json",
+        "body": "{\"error\":{\"message\":\"Service temporarily unavailable\"}}"
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_retry_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_retry_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Recovered after retry\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_retry_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_retry_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":5,\"total_tokens\":35}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "overflow_compaction_retry",
+    "description": "Context overflow error omits failed assistant, split-turn turn-prefix summary, then retry succeeds.",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 200,
+      "maxTokens": 16384
+    },
+    "prompt": "This prompt is long enough to summarize after overflow.",
+    "tools": [
+      {
+        "name": "idle_tool",
+        "description": "Do nothing useful.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "behavior": {
+          "kind": "fixed_text",
+          "text": "idle"
+        }
+      }
+    ],
+    "steering": [],
+    "steering_poll": 0,
+    "follow_up": [],
+    "follow_up_poll": 0,
+    "tool_execution": "sequential",
+    "settings": {
+      "maxRetries": 2,
+      "baseDelayMs": 1,
+      "maxAgentDelayMs": 10,
+      "compaction": {
+        "enabled": true,
+        "reserveTokens": 50,
+        "keepRecentTokens": 2
+      }
+    },
+    "responses": [
+      {
+        "status": 400,
+        "contentType": "application/json",
+        "body": "{\"error\":{\"message\":\"Your input exceeds the context window of this model\"}}"
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_compact_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_compact_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Summary of the overflowed prompt.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_compact_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_compact_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":8,\"total_tokens\":38}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_compact_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_compact_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Recovered after compaction\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_compact_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_compact_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":25,\"completion_tokens\":4,\"total_tokens\":29}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "threshold_compaction",
+    "description": "Completed two-turn conversation crosses threshold; non-split history summary compacts prior turn.",
+    "model": {
+      "id": "gpt-4.1-mini",
+      "provider": "openai",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 40,
+      "maxTokens": 16384
+    },
+    "prompt": "Hi",
+    "tools": [
+      {
+        "name": "idle_tool",
+        "description": "Do nothing useful.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "behavior": {
+          "kind": "fixed_text",
+          "text": "idle"
+        }
+      }
+    ],
+    "steering": [],
+    "steering_poll": 0,
+    "follow_up": [
+      "Again"
+    ],
+    "follow_up_poll": 1,
+    "tool_execution": "sequential",
+    "settings": {
+      "maxRetries": 0,
+      "baseDelayMs": 1,
+      "maxAgentDelayMs": 10,
+      "compaction": {
+        "enabled": true,
+        "reserveTokens": 5,
+        "keepRecentTokens": 5
+      }
+    },
+    "responses": [
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_threshold_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello there\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":5,\"total_tokens\":35}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_threshold_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Sure thing\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":5,\"total_tokens\":45}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "frames": [
+          "data: {\"id\":\"chatcmpl_threshold_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Summary: greeted twice.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: {\"id\":\"chatcmpl_threshold_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4.1-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":4,\"total_tokens\":24}}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      }
+    ]
+  }
+]

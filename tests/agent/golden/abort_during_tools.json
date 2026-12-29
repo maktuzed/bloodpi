@@ -1,0 +1,921 @@
+{
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "gpt-4.1-mini",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Stop now"
+              }
+            ]
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "store": false,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "stop_tool",
+              "description": "Stop the run.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "next_tool",
+              "description": "Run after stop.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "agent_start"
+    },
+    {
+      "type": "turn_start"
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "system",
+        "content": "",
+        "toolsAdded": [
+          {
+            "name": "stop_tool",
+            "description": "Stop the run.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "next_tool",
+            "description": "Run after stop.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "system",
+        "content": "",
+        "toolsAdded": [
+          {
+            "name": "stop_tool",
+            "description": "Stop the run.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "next_tool",
+            "description": "Run after stop.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Stop now"
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Stop now"
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_start",
+        "contentIndex": 0
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_delta",
+        "contentIndex": 0,
+        "delta": "{}"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_start",
+        "contentIndex": 1
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_delta",
+        "contentIndex": 1,
+        "delta": "{}"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_end",
+        "contentIndex": 0,
+        "toolCall": {
+          "type": "toolCall",
+          "id": "call_stop_1",
+          "name": "stop_tool",
+          "arguments": {}
+        }
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_end",
+        "contentIndex": 1,
+        "toolCall": {
+          "type": "toolCall",
+          "id": "call_next_1",
+          "name": "next_tool",
+          "arguments": {}
+        }
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "call_stop_1",
+            "name": "stop_tool",
+            "arguments": {}
+          },
+          {
+            "type": "toolCall",
+            "id": "call_next_1",
+            "name": "next_tool",
+            "arguments": {}
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 25,
+          "output": 6,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 31,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "responseId": "chatcmpl_abort_1",
+        "rawStopReason": "tool_calls"
+      }
+    },
+    {
+      "type": "tool_execution_start",
+      "toolCallId": "call_stop_1",
+      "toolName": "stop_tool",
+      "args": {}
+    },
+    {
+      "type": "tool_execution_end",
+      "toolCallId": "call_stop_1",
+      "toolName": "stop_tool",
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "stopped"
+          }
+        ],
+        "details": {}
+      },
+      "isError": false
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "call_stop_1",
+        "toolName": "stop_tool",
+        "content": [
+          {
+            "type": "text",
+            "text": "stopped"
+          }
+        ],
+        "details": {},
+        "isError": false
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "call_stop_1",
+        "toolName": "stop_tool",
+        "content": [
+          {
+            "type": "text",
+            "text": "stopped"
+          }
+        ],
+        "details": {},
+        "isError": false
+      }
+    },
+    {
+      "type": "tool_execution_start",
+      "toolCallId": "call_next_1",
+      "toolName": "next_tool",
+      "args": {}
+    },
+    {
+      "type": "tool_execution_end",
+      "toolCallId": "call_next_1",
+      "toolName": "next_tool",
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Operation aborted"
+          }
+        ],
+        "details": {}
+      },
+      "isError": true
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "call_next_1",
+        "toolName": "next_tool",
+        "content": [
+          {
+            "type": "text",
+            "text": "Operation aborted"
+          }
+        ],
+        "details": {},
+        "isError": true
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "call_next_1",
+        "toolName": "next_tool",
+        "content": [
+          {
+            "type": "text",
+            "text": "Operation aborted"
+          }
+        ],
+        "details": {},
+        "isError": true
+      }
+    },
+    {
+      "type": "turn_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "call_stop_1",
+            "name": "stop_tool",
+            "arguments": {}
+          },
+          {
+            "type": "toolCall",
+            "id": "call_next_1",
+            "name": "next_tool",
+            "arguments": {}
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 25,
+          "output": 6,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 31,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "responseId": "chatcmpl_abort_1",
+        "rawStopReason": "tool_calls"
+      },
+      "toolResults": [
+        {
+          "role": "toolResult",
+          "toolCallId": "call_stop_1",
+          "toolName": "stop_tool",
+          "content": [
+            {
+              "type": "text",
+              "text": "stopped"
+            }
+          ],
+          "details": {},
+          "isError": false
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "call_next_1",
+          "toolName": "next_tool",
+          "content": [
+            {
+              "type": "text",
+              "text": "Operation aborted"
+            }
+          ],
+          "details": {},
+          "isError": true
+        }
+      ]
+    },
+    {
+      "type": "turn_start"
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "aborted",
+        "errorMessage": "Request aborted"
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "aborted",
+        "errorMessage": "Request aborted"
+      }
+    },
+    {
+      "type": "turn_end",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "aborted",
+        "errorMessage": "Request aborted"
+      },
+      "toolResults": []
+    },
+    {
+      "type": "agent_end",
+      "messages": [
+        {
+          "role": "system",
+          "content": "",
+          "toolsAdded": [
+            {
+              "name": "stop_tool",
+              "description": "Stop the run.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "next_tool",
+              "description": "Run after stop.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Stop now"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "call_stop_1",
+              "name": "stop_tool",
+              "arguments": {}
+            },
+            {
+              "type": "toolCall",
+              "id": "call_next_1",
+              "name": "next_tool",
+              "arguments": {}
+            }
+          ],
+          "api": "openai-completions",
+          "provider": "openai",
+          "model": "gpt-4.1-mini",
+          "usage": {
+            "input": 25,
+            "output": 6,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 31,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          },
+          "stopReason": "toolUse",
+          "responseId": "chatcmpl_abort_1",
+          "rawStopReason": "tool_calls"
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "call_stop_1",
+          "toolName": "stop_tool",
+          "content": [
+            {
+              "type": "text",
+              "text": "stopped"
+            }
+          ],
+          "details": {},
+          "isError": false
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "call_next_1",
+          "toolName": "next_tool",
+          "content": [
+            {
+              "type": "text",
+              "text": "Operation aborted"
+            }
+          ],
+          "details": {},
+          "isError": true
+        },
+        {
+          "role": "assistant",
+          "content": [],
+          "api": "openai-completions",
+          "provider": "openai",
+          "model": "gpt-4.1-mini",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "totalTokens": 0,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          },
+          "stopReason": "aborted",
+          "errorMessage": "Request aborted"
+        }
+      ],
+      "willRetry": false
+    }
+  ],
+  "messages": [
+    {
+      "role": "system",
+      "content": "",
+      "toolsAdded": [
+        {
+          "name": "stop_tool",
+          "description": "Stop the run.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "next_tool",
+          "description": "Run after stop.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Stop now"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "toolCall",
+          "id": "call_stop_1",
+          "name": "stop_tool",
+          "arguments": {}
+        },
+        {
+          "type": "toolCall",
+          "id": "call_next_1",
+          "name": "next_tool",
+          "arguments": {}
+        }
+      ],
+      "api": "openai-completions",
+      "provider": "openai",
+      "model": "gpt-4.1-mini",
+      "usage": {
+        "input": 25,
+        "output": 6,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 31,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      },
+      "stopReason": "toolUse",
+      "responseId": "chatcmpl_abort_1",
+      "rawStopReason": "tool_calls"
+    },
+    {
+      "role": "toolResult",
+      "toolCallId": "call_stop_1",
+      "toolName": "stop_tool",
+      "content": [
+        {
+          "type": "text",
+          "text": "stopped"
+        }
+      ],
+      "details": {},
+      "isError": false
+    },
+    {
+      "role": "toolResult",
+      "toolCallId": "call_next_1",
+      "toolName": "next_tool",
+      "content": [
+        {
+          "type": "text",
+          "text": "Operation aborted"
+        }
+      ],
+      "details": {},
+      "isError": true
+    },
+    {
+      "role": "assistant",
+      "content": [],
+      "api": "openai-completions",
+      "provider": "openai",
+      "model": "gpt-4.1-mini",
+      "usage": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 0,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0
+        }
+      },
+      "stopReason": "aborted",
+      "errorMessage": "Request aborted"
+    }
+  ],
+  "sessionEntries": [
+    {
+      "type": "message",
+      "message": {
+        "role": "system",
+        "content": "",
+        "toolsAdded": [
+          {
+            "name": "stop_tool",
+            "description": "Stop the run.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "next_tool",
+            "description": "Run after stop.",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Stop now"
+          }
+        ]
+      }
+    },
+    {
+      "type": "message",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "call_stop_1",
+            "name": "stop_tool",
+            "arguments": {}
+          },
+          {
+            "type": "toolCall",
+            "id": "call_next_1",
+            "name": "next_tool",
+            "arguments": {}
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 25,
+          "output": 6,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 31,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "responseId": "chatcmpl_abort_1",
+        "rawStopReason": "tool_calls"
+      }
+    },
+    {
+      "type": "message",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "call_stop_1",
+        "toolName": "stop_tool",
+        "content": [
+          {
+            "type": "text",
+            "text": "stopped"
+          }
+        ],
+        "details": {},
+        "isError": false
+      }
+    },
+    {
+      "type": "message",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "call_next_1",
+        "toolName": "next_tool",
+        "content": [
+          {
+            "type": "text",
+            "text": "Operation aborted"
+          }
+        ],
+        "details": {},
+        "isError": true
+      }
+    },
+    {
+      "type": "message",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "aborted",
+        "errorMessage": "Request aborted"
+      }
+    }
+  ],
+  "usage": {
+    "input": 25,
+    "output": 6,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 31,
+    "reasoning": 0
+  },
+  "compactionTriggers": [],
+  "retries": []
+}
