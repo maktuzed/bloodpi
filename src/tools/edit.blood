@@ -1,0 +1,714 @@
+namespace bloodpi.tools.edit
+
+pub struct EditItem {
+    pub old_text: str,
+    pub new_text: str,
+}
+
+struct Match {
+    pub edit_index: u64,
+    pub index: u64,
+    pub length: u64,
+    pub new_text: str,
+}
+
+@derive(Copy)
+struct FuzzyFind {
+    pub found: bool,
+    pub index: u64,
+    pub length: u64,
+    pub used_fuzzy: bool,
+}
+
+pub struct ApplyResult {
+    pub ok: bool,
+    pub base_content: str,
+    pub new_content: str,
+    pub replacements: Vec<Match>,
+    pub error: str,
+}
+
+pub fn normalize_lf(text: str) -> str {
+    let no_crlf = std.text.replace(text, "\r\n", "\n")
+    std.text.replace(no_crlf, "\r", "\n")
+}
+
+fn split_bom(raw: str) -> (str, str) {
+    if raw.len() >= 3 && raw.byte(0) == 239 && raw.byte(1) == 187 && raw.byte(2) == 191 {
+        return (raw[0..3].clone(), raw[3..raw.len()].clone())
+    }
+    ("", raw.clone())
+}
+
+fn find_sub(content: str, needle: str, from: u64) -> Option<u64> {
+    if needle.len() == 0 {
+        if from <= content.len() {
+            return .Some(from)
+        }
+        return .None
+    }
+    let result: Option<u64> = try {
+        Option<u64>.Some(std.text.find_from(content, needle, from)?)
+    } catch {
+        std.NotFound { .. } => Option<u64>.None,
+    }
+    result
+}
+
+fn trim_end_whitespace(line: str) -> str {
+    let end = line.len()
+    while end > 0 {
+        let b = line.byte(end - 1)
+        if b == 32 || b == 9 || b == 10 || b == 13 || b == 11 || b == 12 {
+            end = end - 1
+        } else {
+            break
+        }
+    }
+    line[0..end].clone()
+}
+
+fn trim_trailing_per_line(text: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= text.len() {
+        let at_end = i == text.len()
+        let sep = !at_end && text.byte(i) == 10
+        if at_end || sep {
+            let seg = text[start..i].clone()
+            let trimmed = trim_end_whitespace(seg)
+            out = "${out}${trimmed}"
+            if sep {
+                out = "${out}\n"
+            }
+            i = i + 1
+            // Recompute start for next iteration without a nested mut state.
+            let ni = i
+            let start_copy = start
+            let _ = (ni, start_copy)
+            return finish_trim(text, out, i)
+        }
+        i = i + 1
+    }
+    out
+}
+
+fn finish_trim(text: str, so_far: str, next_start: u64) -> str {
+    let out = so_far.clone()
+    let start = next_start
+    let i = next_start
+    while i <= text.len() {
+        let at_end = i == text.len()
+        let sep = !at_end && text.byte(i) == 10
+        if at_end || sep {
+            let seg = text[start..i].clone()
+            out = "${out}${trim_end_whitespace(seg)}"
+            if sep {
+                out = "${out}\n"
+            }
+            start = i + 1
+        }
+        if at_end {
+            break
+        }
+        i = i + 1
+    }
+    out
+}
+
+pub fn normalize_for_fuzzy(text: str) -> str {
+    let out = trim_trailing_per_line(text)
+    out = std.text.replace(out, "‘", "'")
+    out = std.text.replace(out, "’", "'")
+    out = std.text.replace(out, "‚", "'")
+    out = std.text.replace(out, "‛", "'")
+    out = std.text.replace(out, "“", "\"")
+    out = std.text.replace(out, "”", "\"")
+    out = std.text.replace(out, "„", "\"")
+    out = std.text.replace(out, "‟", "\"")
+    out = std.text.replace(out, "‐", "-")
+    out = std.text.replace(out, "‑", "-")
+    out = std.text.replace(out, "‒", "-")
+    out = std.text.replace(out, "–", "-")
+    out = std.text.replace(out, "—", "-")
+    out = std.text.replace(out, "―", "-")
+    out = std.text.replace(out, "−", "-")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, "　", " ")
+    out
+}
+
+fn fuzzy_find(content: str, needle: str) -> FuzzyFind {
+    match find_sub(content, needle, 0) {
+        .Some(idx) => {
+            return FuzzyFind { found: true, index: idx, length: needle.len(), used_fuzzy: false }
+        },
+        .None => (),
+    }
+    let fuzzy_content = normalize_for_fuzzy(content)
+    let fuzzy_needle = normalize_for_fuzzy(needle)
+    match find_sub(fuzzy_content, fuzzy_needle, 0) {
+        .Some(idx) => FuzzyFind { found: true, index: idx, length: fuzzy_needle.len(), used_fuzzy: true },
+        .None => FuzzyFind { found: false, index: 0, length: 0, used_fuzzy: false },
+    }
+}
+
+fn count_occurrences(content: str, needle: str) -> u64 {
+    let fuzzy_content = normalize_for_fuzzy(content)
+    let fuzzy_needle = normalize_for_fuzzy(needle)
+    if fuzzy_needle.len() == 0 {
+        return 0
+    }
+    let count: u64 = 0
+    let pos: u64 = 0
+    while pos <= fuzzy_content.len() {
+        match find_sub(fuzzy_content, fuzzy_needle, pos) {
+            .Some(idx) => {
+                count = count + 1
+                pos = idx + fuzzy_needle.len()
+            },
+            .None => break,
+        }
+    }
+    count
+}
+
+fn get_not_found(path: str, edit_index: u64, total: u64) -> str {
+    if total == 1 {
+        return "Could not find the exact text in ${path}. The old text must match exactly including all whitespace and newlines.".clone()
+    }
+    "Could not find edits[${edit_index}] in ${path}. The oldText must match exactly including all whitespace and newlines.".clone()
+}
+
+fn get_duplicate(path: str, edit_index: u64, total: u64, occurrences: u64) -> str {
+    if total == 1 {
+        return "Found ${occurrences} occurrences of the text in ${path}. The text must be unique. Please provide more context to make it unique.".clone()
+    }
+    "Found ${occurrences} occurrences of edits[${edit_index}] in ${path}. Each oldText must be unique. Please provide more context to make it unique.".clone()
+}
+
+fn get_empty_old(path: str, edit_index: u64, total: u64) -> str {
+    if total == 1 {
+        return "oldText must not be empty in ${path}.".clone()
+    }
+    "edits[${edit_index}].oldText must not be empty in ${path}.".clone()
+}
+
+fn get_no_change(path: str, total: u64) -> str {
+    if total == 1 {
+        return "No changes made to ${path}. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.".clone()
+    }
+    "No changes made to ${path}. The replacements produced identical content.".clone()
+}
+
+fn apply_replacements_simple(content: str, matches: Vec<Match>) -> str {
+    let sorted = matches.clone()
+    let out = ""
+    let cursor: u64 = 0
+    for m in sorted {
+        if m.index >= cursor && m.index <= content.len() {
+            out = "${out}${content[cursor..m.index].clone()}${m.new_text}"
+            cursor = m.index + m.length
+        }
+    }
+    out = "${out}${content[cursor..content.len()].clone()}"
+    out
+}
+
+@derive(Copy)
+struct LineSpan {
+    pub start: u64,
+    pub end: u64,
+}
+
+fn line_spans(content: str) -> Vec<LineSpan> {
+    let spans: Vec<LineSpan> = []
+    if content.len() == 0 {
+        return spans
+    }
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < content.len() {
+        if content.byte(i) == 10 {
+            spans.push(LineSpan { start: start, end: i + 1 })
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if start < content.len() {
+        spans.push(LineSpan { start: start, end: content.len() })
+    }
+    spans
+}
+
+fn widen_replacements(original_content: str, base_content: str, matches: Vec<Match>) -> Vec<Match> {
+    let base_spans = line_spans(base_content)
+    let orig_spans = line_spans(original_content)
+    let wide: Vec<Match> = []
+    if base_spans.len() != orig_spans.len() {
+        return matches.clone()
+    }
+    // Replacements are sorted by match index.
+    let idx: u64 = 0
+    while idx < matches.len() {
+        let first_match = matches[idx].clone()
+        let range = line_range_for(base_spans, first_match.index, first_match.index + first_match.length)
+        let start_line = range.0
+        let end_line = range.1
+        let group_matches: Vec<Match> = [first_match.clone()]
+        idx = idx + 1
+        while idx < matches.len() {
+            let next_m = matches[idx].clone()
+            let next_range = line_range_for(base_spans, next_m.index, next_m.index + next_m.length)
+            if next_range.0 < end_line {
+                if next_range.1 > end_line {
+                    end_line = next_range.1
+                }
+                group_matches.push(next_m)
+                idx = idx + 1
+            } else {
+                break
+            }
+        }
+        let base_start = base_spans[start_line].start
+        let base_end = base_spans[end_line - 1].end
+        let slice = base_content[base_start..base_end].clone()
+        let local_matches: Vec<Match> = []
+        for gm in group_matches {
+            local_matches.push(Match {
+                edit_index: gm.edit_index,
+                index: gm.index - base_start,
+                length: gm.length,
+                new_text: gm.new_text.clone(),
+            })
+        }
+        let new_slice = apply_replacements_simple(slice, local_matches)
+        let orig_start = orig_spans[start_line].start
+        let orig_end = orig_spans[end_line - 1].end
+        wide.push(Match {
+            edit_index: first_match.edit_index,
+            index: orig_start,
+            length: orig_end - orig_start,
+            new_text: new_slice,
+        })
+    }
+    wide
+}
+
+fn line_range_for(spans: Vec<LineSpan>, start: u64, end: u64) -> (u64, u64) {
+    let start_line: u64 = 0
+    let found_start = false
+    let i: u64 = 0
+    while i < spans.len() {
+        if !found_start && start >= spans[i].start && start < spans[i].end {
+            start_line = i
+            found_start = true
+        }
+        if end > spans[i].start && end <= spans[i].end {
+            return (start_line, i + 1)
+        }
+        i = i + 1
+    }
+    let last = if spans.len() > 0 { spans.len() } else { 1 }
+    (start_line, last)
+}
+
+pub fn apply_edits(normalized_content: str, edits: Vec<EditItem>, path: str) -> ApplyResult {
+    let count = edits.len()
+    let normalized_edits: Vec<EditItem> = []
+    for item in edits.clone() {
+        normalized_edits.push(EditItem {
+            old_text: normalize_lf(item.old_text),
+            new_text: normalize_lf(item.new_text),
+        })
+    }
+    let ei: u64 = 0
+    while ei < count {
+        if normalized_edits[ei].old_text.len() == 0 {
+            return ApplyResult {
+                ok: false,
+                base_content: normalized_content.clone(),
+                new_content: normalized_content.clone(),
+                replacements: [],
+                error: get_empty_old(path, ei, count),
+            }
+        }
+        ei = ei + 1
+    }
+    let used_fuzzy = false
+    let fi: u64 = 0
+    while fi < count {
+        let found = fuzzy_find(normalized_content, normalized_edits[fi].old_text.clone())
+        if found.found && found.used_fuzzy {
+            used_fuzzy = true
+        }
+        fi = fi + 1
+    }
+    let replacement_base = if used_fuzzy {
+        normalize_for_fuzzy(normalized_content)
+    } else {
+        normalized_content.clone()
+    }
+    let matches: Vec<Match> = []
+    let i: u64 = 0
+    while i < count {
+        let edit = normalized_edits[i].clone()
+        let found = fuzzy_find(replacement_base, edit.old_text)
+        if !found.found {
+            return ApplyResult {
+                ok: false,
+                base_content: normalized_content.clone(),
+                new_content: normalized_content.clone(),
+                replacements: [],
+                error: get_not_found(path, i, count),
+            }
+        }
+        let occurrences = count_occurrences(replacement_base, edit.old_text)
+        if occurrences > 1 {
+            return ApplyResult {
+                ok: false,
+                base_content: normalized_content.clone(),
+                new_content: normalized_content.clone(),
+                replacements: [],
+                error: get_duplicate(path, i, count, occurrences),
+            }
+        }
+        matches.push(Match {
+            edit_index: i,
+            index: found.index,
+            length: found.length,
+            new_text: edit.new_text.clone(),
+        })
+        i = i + 1
+    }
+    // Sort matches by index (simple insertion sort).
+    let sorted: Vec<Match> = matches.clone()
+    // Use explicit bubble sort to avoid casts.
+    let swapped = true
+    while swapped {
+        swapped = false
+        let k: u64 = 1
+        while k < sorted.len() {
+            if sorted[k - 1].index > sorted[k].index {
+                let tmp = sorted[k - 1].clone()
+                sorted[k - 1] = sorted[k].clone()
+                sorted[k] = tmp
+                swapped = true
+            }
+            k = k + 1
+        }
+    }
+    let oi: u64 = 1
+    while oi < sorted.len() {
+        let previous = sorted[oi - 1].clone()
+        let current = sorted[oi].clone()
+        if previous.index + previous.length > current.index {
+            return ApplyResult {
+                ok: false,
+                base_content: normalized_content.clone(),
+                new_content: normalized_content.clone(),
+                replacements: [],
+                error: "edits[${previous.edit_index}] and edits[${current.edit_index}] overlap in ${path}. Merge them into one edit or target disjoint regions.".clone(),
+            }
+        }
+        oi = oi + 1
+    }
+    let replacements = if used_fuzzy {
+        widen_replacements(normalized_content, replacement_base, sorted)
+    } else {
+        sorted.clone()
+    }
+    let new_content = apply_replacements_simple(normalized_content, replacements)
+    if normalized_content == new_content {
+        return ApplyResult {
+            ok: false,
+            base_content: normalized_content.clone(),
+            new_content: new_content,
+            replacements: replacements,
+            error: get_no_change(path, count),
+        }
+    }
+    ApplyResult {
+        ok: true,
+        base_content: normalized_content.clone(),
+        new_content: new_content,
+        replacements: replacements,
+        error: "",
+    }
+}
+
+struct ReplacementOriginal {
+    pub start: u64,
+    pub end: u64,
+    pub new_text: str,
+}
+
+fn to_original_offset(original: str, normalized_offset: u64) -> u64 {
+    // Count CRLF pairs in original before the normalized offset.
+    let crlf_before: u64 = 0
+    let pos: u64 = 0
+    while pos + 1 < original.len() {
+        if original.byte(pos) == 13 && original.byte(pos + 1) == 10 {
+            let mapped = pos - crlf_before
+            if mapped < normalized_offset {
+                crlf_before = crlf_before + 1
+            } else {
+                break
+            }
+            pos = pos + 2
+        } else {
+            pos = pos + 1
+        }
+    }
+    normalized_offset + crlf_before
+}
+
+fn line_ending_at(original: str, offset: u64) -> str {
+    let lf: i64 = -1
+    let i: u64 = offset
+    while i < original.len() {
+        if original.byte(i) == 10 {
+            lf = 0
+            break
+        }
+        i = i + 1
+    }
+    if lf == -1 {
+        let j: u64 = offset
+        while j > 0 {
+            if original.byte(j - 1) == 10 {
+                lf = 0
+                break
+            }
+            j = j - 1
+        }
+    }
+    if lf == 0 {
+        // Find the line feed position used by the JS implementation.
+        let k: u64 = offset
+        let found: u64 = original.len() + 1
+        while k < original.len() {
+            if original.byte(k) == 10 {
+                found = k
+                break
+            }
+            k = k + 1
+        }
+        if found > original.len() {
+            let m: u64 = offset
+            while m > 0 {
+                if original.byte(m - 1) == 10 {
+                    found = m - 1
+                    break
+                }
+                m = m - 1
+            }
+        }
+        if found > 0 && found < original.len() + 1 && original.byte(found) == 10 {
+            if found > 0 && original.byte(found - 1) == 13 {
+                return "\r\n"
+            }
+            return "\n"
+        }
+    }
+    if find_sub(original, "\r", 0).is_some() {
+        return "\r"
+    }
+    "\n"
+}
+
+fn normalize_newlines_to(text: str, ending: str) -> str {
+    if ending == "\n" {
+        return text.clone()
+    }
+    std.text.replace(text, "\n", ending)
+}
+
+fn apply_replacements_to_original(original: str, replacements: Vec<Match>) -> str {
+    let out = ""
+    let position: u64 = 0
+    let ends_with_cr = false
+    for rep in replacements {
+        let start = to_original_offset(original, rep.index)
+        let end = to_original_offset(original, rep.index + rep.length)
+        let before = original[position..start].clone()
+        if before.len() > 0 {
+            if ends_with_cr && before.byte(0) == 10 {
+                out = "${out}\n"
+            }
+            out = "${out}${before}"
+            ends_with_cr = before.byte(before.len() - 1) == 13
+        }
+        let ending = line_ending_at(original, start)
+        let replaced = normalize_newlines_to(rep.new_text, ending)
+        if replaced.len() > 0 {
+            if ends_with_cr && replaced.byte(0) == 10 {
+                out = "${out}\n"
+            }
+            out = "${out}${replaced}"
+            ends_with_cr = replaced.byte(replaced.len() - 1) == 13
+        }
+        position = end
+    }
+    let tail = original[position..original.len()].clone()
+    if tail.len() > 0 {
+        if ends_with_cr && tail.byte(0) == 10 {
+            out = "${out}\n"
+        }
+        out = "${out}${tail}"
+    }
+    out
+}
+
+fn parse_single_edit(value: bloodpi.core.json.Value) -> Option<EditItem> {
+    let old_opt = bloodpi.tools.types.get_str(value, "oldText")
+    let new_opt = bloodpi.tools.types.get_str(value, "newText")
+    match (old_opt, new_opt) {
+        (.Some(o), .Some(n)) => Option<EditItem>.Some(EditItem { old_text: o.clone(), new_text: n.clone() }),
+        _ => Option<EditItem>.None,
+    }
+}
+
+fn parse_edits(input: bloodpi.core.json.Value) -> Option<Vec<EditItem>> {
+    match bloodpi.core.json.Value.get(input, "edits") {
+        .Some(found) => {
+            match found.clone() {
+                bloodpi.core.json.Value.Array(values) => {
+                    let items: Vec<EditItem> = []
+                    for v in values {
+                        match parse_single_edit(v) {
+                            .Some(item) => items.push(item),
+                            .None => return Option<Vec<EditItem>>.None,
+                        }
+                    }
+                    return Option<Vec<EditItem>>.Some(items)
+                },
+                bloodpi.core.json.Value.String(raw) => {
+                    let parsed = try {
+                        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(raw)?)
+                    } catch {
+                        bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+                    }
+                    match parsed {
+                        .Some(value) => {
+                            let inner: Option<Vec<EditItem>> = match value.clone() {
+                                bloodpi.core.json.Value.Array(values) => {
+                                    let items: Vec<EditItem> = []
+                                    let ok = true
+                                    for v in values {
+                                        match parse_single_edit(v) {
+                                            .Some(item) => items.push(item),
+                                            .None => ok = false,
+                                        }
+                                    }
+                                    if ok { Option<Vec<EditItem>>.Some(items) } else { Option<Vec<EditItem>>.None }
+                                },
+                                bloodpi.core.json.Value.Object(_) => match parse_single_edit(value) {
+                                    .Some(item) => {
+                                        let one: Vec<EditItem> = [item]
+                                        Option<Vec<EditItem>>.Some(one)
+                                    },
+                                    .None => Option<Vec<EditItem>>.None,
+                                },
+                                _ => Option<Vec<EditItem>>.None,
+                            }
+                            return inner
+                        },
+                        .None => return Option<Vec<EditItem>>.None,
+                    }
+                },
+                _ => {
+                    match parse_single_edit(found) {
+                        .Some(item) => {
+                            let one: Vec<EditItem> = [item]
+                            return Option<Vec<EditItem>>.Some(one)
+                        },
+                        .None => return Option<Vec<EditItem>>.None,
+                    }
+                },
+            }
+        },
+        .None => (),
+    }
+    match parse_single_edit(input) {
+        .Some(item) => {
+            let one: Vec<EditItem> = [item]
+            Option<Vec<EditItem>>.Some(one)
+        },
+        .None => Option<Vec<EditItem>>.None,
+    }
+}
+
+fn error_code(message: str) -> str {
+    let i: u64 = 0
+    while i < message.len() {
+        if message.byte(i) == 58 {
+            return message[0..i].clone()
+        }
+        i = i + 1
+    }
+    message.clone()
+}
+
+pub fn execute(input: bloodpi.core.json.Value, cwd: str) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env } {
+    let path = match bloodpi.tools.types.get_str(input, "path") {
+        .Some(v) => v.clone(),
+        .None => return bloodpi.tools.types.error("path must be a string"),
+    }
+    let edits_opt = parse_edits(input)
+    let edits = match edits_opt {
+        .Some(items) => items,
+        .None => return bloodpi.tools.types.error("Edit tool input is invalid. edits must contain at least one replacement."),
+    }
+    if edits.len() == 0 {
+        return bloodpi.tools.types.error("Edit tool input is invalid. edits must contain at least one replacement.")
+    }
+    let candidates = bloodpi.tools.paths.read_candidates(path, cwd)
+    let lookup = bloodpi.tools.paths.find_file_check(candidates, true)
+    if lookup.kind != "ok" {
+        let code = error_code(lookup.error)
+        return bloodpi.tools.types.error("Could not edit file: ${lookup.spelling}. Error code: ${code}.".clone())
+    }
+    let read = bloodpi.tools.io.read_bytes_result(lookup.absolute)
+    if !read.ok {
+        return bloodpi.tools.types.error("Could not edit file: ${lookup.spelling}. Error code: EIO.".clone())
+    }
+    let raw_content = std.bytes.Bytes.from_vec(read.bytes.clone()).into_str_lossy()
+    let split = split_bom(raw_content)
+    let bom = split.0.clone()
+    let content = split.1.clone()
+    let normalized_content = normalize_lf(content)
+    let applied = apply_edits(normalized_content, edits, lookup.spelling)
+    if !applied.ok {
+        return bloodpi.tools.types.error(applied.error)
+    }
+    let diff_info = bloodpi.tools.diff.compute(applied.base_content, applied.new_content, lookup.spelling)
+    let final_content = if content == normalized_content {
+        "${bom}${applied.new_content}".clone()
+    } else {
+        "${bom}${apply_replacements_to_original(content, applied.replacements)}".clone()
+    }
+    let write_err = bloodpi.tools.io.write_text_file(lookup.absolute, final_content)
+    match write_err {
+        .Some(msg) => return bloodpi.tools.types.error(msg),
+        .None => (),
+    }
+    let details = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut details, "diff", bloodpi.core.json.Value.String(diff_info.diff.clone()))
+    bloodpi.core.json.Object.push(mut details, "patch", bloodpi.core.json.Value.String(diff_info.patch.clone()))
+    bloodpi.core.json.Object.push(mut details, "firstChangedLine", bloodpi.tools.types.jnum_u64(diff_info.first_changed))
+    let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block("Successfully replaced ${edits.len()} block(s) in ${lookup.spelling}.".clone())]
+    bloodpi.tools.types.success(blocks, Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(details)), Option<bloodpi.core.json.Value>.None)
+}

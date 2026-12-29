@@ -1,0 +1,18 @@
+namespace bloodpi.tools.write
+
+pub fn execute(input: bloodpi.core.json.Value, cwd: str) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env } {
+    let path = match bloodpi.tools.types.get_str(input, "path") {
+        .Some(v) => v.clone(),
+        .None => return bloodpi.tools.types.error("path must be a string"),
+    }
+    let content = match bloodpi.tools.types.get_str(input, "content") {
+        .Some(v) => v.clone(),
+        .None => return bloodpi.tools.types.error("content must be a string"),
+    }
+    let absolute = bloodpi.tools.paths.resolve_to_cwd(path, cwd)
+    let error_opt = bloodpi.tools.io.write_text_file(absolute, content)
+    match error_opt {
+        .Some(msg) => bloodpi.tools.types.error(msg),
+        .None => bloodpi.tools.types.success_text("Successfully wrote to ${path}".clone()),
+    }
+}

@@ -1,0 +1,182 @@
+namespace bloodpi.tools.read
+
+fn min_u64(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+fn parse_u64_text(raw: str) -> Option<u64> {
+    let parsed = try {
+        Option<u64>.Some(std.text.parse_u64(raw)?)
+    } catch {
+        std.Malformed { .. } => Option<u64>.None,
+        std.Overflow { .. } => Option<u64>.None,
+    }
+    parsed
+}
+
+fn structured_image(data: str, mime: str, note: str) -> bloodpi.core.json.Value {
+    let obj = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut obj, "type", bloodpi.core.json.Value.String("image"))
+    bloodpi.core.json.Object.push(mut obj, "data", bloodpi.core.json.Value.String(data.clone()))
+    bloodpi.core.json.Object.push(mut obj, "mimeType", bloodpi.core.json.Value.String(mime.clone()))
+    bloodpi.core.json.Object.push(mut obj, "note", bloodpi.core.json.Value.String(note.clone()))
+    bloodpi.core.json.Value.Object(obj)
+}
+
+pub fn execute(input: bloodpi.core.json.Value, cwd: str) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env } {
+    let path = match bloodpi.tools.types.get_str(input, "path") {
+        .Some(v) => v.clone(),
+        .None => return bloodpi.tools.types.error("path must be a string"),
+    }
+    let candidates = bloodpi.tools.paths.read_candidates(path, cwd)
+    let lookup = bloodpi.tools.paths.find_file_check(candidates, false)
+    if lookup.kind != "ok" {
+        return bloodpi.tools.types.error(lookup.error)
+    }
+    let read = bloodpi.tools.io.read_bytes_result(lookup.absolute)
+    if !read.ok {
+        return bloodpi.tools.types.error(read.error)
+    }
+    let bytes = read.bytes.clone()
+    let sniff: Vec<u8> = []
+    let sniff_limit = min_u64(bytes.len(), 4100)
+    let si: u64 = 0
+    while si < sniff_limit {
+        sniff.push(bytes[si])
+        si = si + 1
+    }
+    let mime = bloodpi.tools.image.detect_mime(sniff)
+    match mime {
+        .Some(found_mime) => {
+            let mime_name = found_mime.clone()
+            let final_mime = mime_name.clone()
+            let data_b64 = ""
+            let extra_hint = ""
+            let processed_ok = true
+            if mime_name == "image/bmp" {
+                match bloodpi.tools.image.convert_bmp_to_png(bytes) {
+                    .Some(png_bytes) => {
+                        data_b64 = bloodpi.tools.image.base64(png_bytes)
+                        final_mime = "image/png"
+                        extra_hint = "[Image converted from image/bmp to image/png.]"
+                    },
+                    .None => {
+                        processed_ok = false
+                    },
+                }
+            } else {
+                data_b64 = bloodpi.tools.image.base64(bytes)
+            }
+            if !processed_ok {
+                let note = "Read image file ${lookup.spelling} [${mime_name}]\nImage processing failed.".clone()
+                let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block(note)]
+                return bloodpi.tools.types.success(blocks, Option<bloodpi.core.json.Value>.None, Option<bloodpi.core.json.Value>.None)
+            }
+            let note = "Read image file ${lookup.spelling} [${final_mime}]".clone()
+            if extra_hint.len() > 0 {
+                note = "${note}\n${extra_hint}"
+            }
+            let blocks: Vec<bloodpi.core.json.Value> = [
+                bloodpi.tools.types.text_block(note),
+                bloodpi.tools.types.image_block(data_b64, final_mime),
+            ]
+            let structured = structured_image(data_b64, final_mime, note)
+            return bloodpi.tools.types.success(blocks, Option<bloodpi.core.json.Value>.None, Option<bloodpi.core.json.Value>.Some(structured))
+        },
+        .None => (),
+    }
+    let text = std.bytes.Bytes.from_vec(bytes.clone()).into_str_lossy()
+    let all_lines = bloodpi.tools.truncate.split_all_lines(text)
+    let total_file_lines = all_lines.len()
+    let offset_present = bloodpi.tools.types.get_number_text(input, "offset")
+    let offset_raw = match offset_present {
+        .Some(raw) => raw.clone(),
+        .None => "0",
+    }
+    let offset_val = match parse_u64_text(offset_raw) {
+        .Some(v) => v,
+        .None => 0,
+    }
+    let start_line = if offset_val > 0 { offset_val - 1 } else { 0 }
+    let start_line_display = start_line + 1
+    let limit_opt = match bloodpi.tools.types.get_number_text(input, "limit") {
+        .Some(raw) => parse_u64_text(raw),
+        .None => Option<u64>.None,
+    }
+    let end_line = match limit_opt {
+        .Some(limit) => min_u64(start_line + limit, total_file_lines),
+        .None => total_file_lines,
+    }
+    let selected: Vec<str> = []
+    let slice_end = if start_line < total_file_lines { if end_line > start_line { end_line } else { start_line } } else { start_line }
+    let li: u64 = start_line
+    while li < slice_end && li < total_file_lines {
+        selected.push(all_lines[li].clone())
+        li = li + 1
+    }
+    let joined = bloodpi.tools.truncate.join_lines(selected)
+    let trunc = bloodpi.tools.truncate.truncate_head(
+        joined,
+        bloodpi.tools.truncate.DEFAULT_MAX_LINES,
+        bloodpi.tools.truncate.DEFAULT_MAX_BYTES,
+    )
+    let selected_count = selected.len()
+    let last_empty = selected_count > 0 && selected[selected_count - 1].clone() == ""
+    let selected_bytes = joined.len()
+    let total_lines_override = if selected_bytes == 0 { 0 } else { selected_count - if last_empty { 1 } else { 0 } }
+    trunc = bloodpi.tools.truncate.with_totals(trunc, total_lines_override, selected_bytes)
+    if start_line >= total_file_lines {
+        return bloodpi.tools.types.error("Offset ${offset_raw} is beyond end of file (${total_file_lines} lines total)".clone())
+    }
+    let first_line_bytes: u64 = if trunc.first_line_exceeds_limit && start_line < total_file_lines {
+        all_lines[start_line].clone().len()
+    } else {
+        0
+    }
+    let output_text = ""
+    let details_opt: Option<bloodpi.core.json.Value> = .None
+    if trunc.first_line_exceeds_limit {
+        let first_size = bloodpi.tools.truncate.format_size(first_line_bytes)
+        let limit_size = bloodpi.tools.truncate.format_size(bloodpi.tools.truncate.DEFAULT_MAX_BYTES)
+        output_text = "[Line ${start_line_display} is ${first_size}, exceeds ${limit_size} limit. Use bash: sed -n '${start_line_display}p' ${lookup.spelling} | head -c ${bloodpi.tools.truncate.DEFAULT_MAX_BYTES}]".clone()
+        let det = bloodpi.core.json.Object.new()
+        bloodpi.core.json.Object.push(mut det, "truncation", bloodpi.tools.truncate.to_value(trunc))
+        details_opt = Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(det))
+    } else if trunc.truncated {
+        let end_line_display = start_line_display + trunc.output_lines - 1
+        let next_offset = end_line_display + 1
+        output_text = trunc.content.clone()
+        let by_lines = match trunc.truncated_by {
+            .Some(kind) => kind.clone() == "lines",
+            .None => false,
+        }
+        if by_lines {
+            output_text = "${output_text}\n\n[Showing lines ${start_line_display}-${end_line_display} of ${total_file_lines}. Use offset=${next_offset} to continue.]".clone()
+        } else {
+            let limit_size = bloodpi.tools.truncate.format_size(bloodpi.tools.truncate.DEFAULT_MAX_BYTES)
+            output_text = "${output_text}\n\n[Showing lines ${start_line_display}-${end_line_display} of ${total_file_lines} (${limit_size} limit). Use offset=${next_offset} to continue.]".clone()
+        }
+        let det = bloodpi.core.json.Object.new()
+        bloodpi.core.json.Object.push(mut det, "truncation", bloodpi.tools.truncate.to_value(trunc))
+        details_opt = Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(det))
+    } else {
+        match limit_opt {
+            .Some(limit) => {
+                let user_limited = min_u64(start_line + limit, total_file_lines) - start_line
+                if start_line + user_limited < total_file_lines {
+                    let remaining = total_file_lines - (start_line + user_limited)
+                    let next_offset = start_line + user_limited + 1
+                    output_text = "${trunc.content}\n\n[${remaining} more lines in file. Use offset=${next_offset} to continue.]".clone()
+                } else {
+                    output_text = trunc.content.clone()
+                }
+            },
+            .None => {
+                output_text = trunc.content.clone()
+            },
+        }
+    }
+    let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block(output_text)]
+    let structured = bloodpi.core.json.Value.String(output_text.clone())
+    bloodpi.tools.types.success(blocks, details_opt, Option<bloodpi.core.json.Value>.Some(structured))
+}

@@ -1,0 +1,315 @@
+namespace bloodpi.tools.find
+
+const MAX_SAFE: u64 = 9007199254740991
+const DEFAULT_LIMIT: u64 = 1000
+
+fn lower_ascii(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            let c = b - 65 + 97
+            let idx = (c - 97).to_u64()
+            out = "${out}${"abcdefghijklmnopqrstuvwxyz"[idx..idx+1].clone()}"
+        } else {
+            out = "${out}${s[i..i+1].clone()}"
+        }
+        i = i + 1
+    }
+    out
+}
+
+fn parse_limit(input: bloodpi.core.json.Value) -> u64 {
+    match bloodpi.tools.types.get_number_text(input, "limit") {
+        .None => DEFAULT_LIMIT,
+        .Some(raw) => {
+            let parsed = try {
+                Option<u64>.Some(std.text.parse_u64(raw)?)
+            } catch {
+                std.Malformed { .. } => {
+                    let as_float = try {
+                        Option<f64>.Some(std.num.parse_f64(raw)?)
+                    } catch {
+                        std.Malformed { .. } => Option<f64>.None,
+                    }
+                    match as_float {
+                        .Some(f) => {
+                            if f < 1.0 {
+                                Option<u64>.Some(1)
+                            } else if f > 9007199254740991.0 {
+                                Option<u64>.Some(MAX_SAFE)
+                            } else {
+                                Option<u64>.Some(1)
+                            }
+                        },
+                        .None => Option<u64>.Some(DEFAULT_LIMIT),
+                    }
+                },
+                std.Overflow { .. } => Option<u64>.Some(MAX_SAFE),
+            }
+            match parsed {
+                .Some(v) => if v < 1 { 1 } else { v },
+                .None => DEFAULT_LIMIT,
+            }
+        },
+    }
+}
+
+fn escape_root(root: str) -> str {
+    let end = root.len()
+    let trimmed_end = end
+    while trimmed_end > 1 && root.byte(trimmed_end - 1) == 47 {
+        trimmed_end = trimmed_end - 1
+    }
+    let trimmed = root[0..trimmed_end].clone()
+    let out = ""
+    let i: u64 = 0
+    while i < trimmed.len() {
+        let b = trimmed.byte(i)
+        let need_escape = b == 92 || b == 42 || b == 63 || b == 91 || b == 93 || b == 123 || b == 125
+        if need_escape {
+            out = "${out}\\"
+        }
+        out = "${out}${trimmed[i..i+1].clone()}"
+        i = i + 1
+    }
+    out
+}
+
+fn strip_leading_dot_slash(p: str) -> str {
+    let out = p.clone()
+    while out.starts_with("./") {
+        out = out[2..out.len()].clone()
+    }
+    out
+}
+
+fn dirname_posix(p: str) -> str {
+    let end = p.len()
+    while end > 1 && p.byte(end - 1) == 47 {
+        end = end - 1
+    }
+    let trimmed = p[0..end].clone()
+    let i = trimmed.len()
+    while i > 0 {
+        if trimmed.byte(i - 1) == 47 {
+            if i == 1 {
+                return "/"
+            }
+            return trimmed[0..i - 1].clone()
+        }
+        i = i - 1
+    }
+    "."
+}
+
+fn is_inside_git_repo(start: str) -> bool needs { std.sys.Fs } {
+    let current = start.clone()
+    loop {
+        let dotgit = if current == "/" { "/.git" } else { "${current}/.git" }
+        if bloodpi.tools.paths.path_exists_access(dotgit) {
+            return true
+        }
+        let parent = dirname_posix(current)
+        if parent == current {
+            return false
+        }
+        current = parent
+    }
+}
+
+fn substr_from(text: str, from: u64) -> str {
+    if from >= text.len() {
+        return ""
+    }
+    text[from..text.len()].clone()
+}
+
+fn relativize(line: str, search_path: str) -> str {
+    let root = search_path.clone()
+    let root_trim = if root.len() > 1 && root.byte(root.len() - 1) == 47 {
+        root[0..root.len() - 1].clone()
+    } else {
+        root.clone()
+    }
+    if line == root_trim {
+        return "."
+    }
+    let prefix = "${root_trim}/"
+    if line.starts_with(prefix) {
+        return line[prefix.len()..line.len()].clone()
+    }
+    line.clone()
+}
+
+fn trim_line(s: str) -> str {
+    let start: u64 = 0
+    let end = s.len()
+    while start < end && s.byte(start) == 13 {
+        start = start + 1
+    }
+    while start < end {
+        let b = s.byte(start)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            start = start + 1
+        } else {
+            break
+        }
+    }
+    while end > start {
+        let b = s.byte(end - 1)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            end = end - 1
+        } else {
+            break
+        }
+    }
+    s[start..end].clone()
+}
+
+fn exit_code(exit: std.sys.Exit) -> i64 {
+    match exit {
+        .Code { code } => code.to_i64(),
+        .Signal { number } => number.to_i64(),
+        .Unknown => 1,
+    }
+}
+
+fn build_and_run(pattern: str, search_path: str, effective_limit: u64, inside_git: bool) -> (Option<Vec<str>>, str, i64) needs { std.sys.Process } {
+    let cmd = std.sys.command("fd")
+    cmd.args.push("--color=never")
+    cmd.args.push("--hidden")
+    if !inside_git {
+        cmd.args.push("--no-require-git")
+    }
+    let effective_pattern = strip_leading_dot_slash(pattern)
+    let is_path_pattern = std.text.contains(effective_pattern, "/")
+    let ignore_case = effective_pattern == lower_ascii(effective_pattern)
+    let is_relative_path_pattern = is_path_pattern && !effective_pattern.starts_with("/")
+    cmd.args.push("--glob")
+    cmd.args.push("--max-results")
+    cmd.args.push("${effective_limit + 1}")
+    if is_path_pattern {
+        cmd.args.push("--full-path")
+    }
+    if is_relative_path_pattern {
+        let escaped = escape_root(search_path)
+        effective_pattern = "${escaped}/${effective_pattern}"
+        if ignore_case {
+            cmd.args.push("--ignore-case")
+        }
+    }
+    cmd.args.push("--")
+    cmd.args.push(effective_pattern.clone())
+    cmd.args.push(search_path.clone())
+    let ran = try {
+        Option<std.sys.Output>.Some(std.sys.Process.run_status(cmd)?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return (Option<Vec<str>>.None, "Failed to run fd: ${std.sys.IoKind.message(kind)}".clone(), 1)
+        },
+    }
+    let output = match ran {
+        .Some(o) => o,
+        .None => return (Option<Vec<str>>.None, "Failed to run fd", 1),
+    }
+    let code = exit_code(output.status)
+    let lines = bloodpi.tools.truncate.split_all_lines(output.stdout)
+    let results: Vec<str> = []
+    for raw in lines {
+        let trimmed = trim_line(raw)
+        if trimmed.len() > 0 {
+            results.push(trimmed.clone())
+        }
+    }
+    (Option<Vec<str>>.Some(results), output.stderr.clone(), code)
+}
+
+pub fn execute(input: bloodpi.core.json.Value, cwd: str) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let pattern = match bloodpi.tools.types.get_str(input, "pattern") {
+        .Some(v) => v.clone(),
+        .None => return bloodpi.tools.types.error("pattern must be a string"),
+    }
+    let raw_path = match bloodpi.tools.types.get_str(input, "path") {
+        .Some(v) => v.clone(),
+        .None => ".",
+    }
+    let path_arg = if raw_path.len() == 0 { "." } else { raw_path.clone() }
+    let effective_limit = parse_limit(input)
+    let candidates = bloodpi.tools.paths.read_candidates(path_arg, cwd)
+    let lookup = bloodpi.tools.paths.lookup_exists(candidates)
+    let search_path = if lookup.kind == "found" { lookup.absolute.clone() } else { lookup.absolute.clone() }
+    let inside_git = is_inside_git_repo(search_path)
+    let run = build_and_run(pattern, search_path, effective_limit, inside_git)
+    match run.0 {
+        .None => return bloodpi.tools.types.error(run.1),
+        .Some(raw_lines) => {
+            let results: Vec<str> = []
+            for line in raw_lines {
+                results.push(relativize(line, search_path))
+            }
+            if results.len() == 0 {
+                let message = trim_line(run.1)
+                if run.2 != 0 {
+                    return bloodpi.tools.types.error(if message.len() > 0 { message } else { "fd exited with code ${run.2}".clone() })
+                }
+                return bloodpi.tools.types.success_text("No files found matching pattern")
+            }
+            let result_limit_reached = results.len() > effective_limit
+            let stored_results: Vec<str> = []
+            let output_bytes: u64 = 0
+            let count: u64 = 0
+            for item in results.clone() {
+                if count == effective_limit {
+                    break
+                }
+                if output_bytes <= bloodpi.tools.truncate.DEFAULT_MAX_BYTES {
+                    stored_results.push(item.clone())
+                }
+                output_bytes = output_bytes + item.len() + 1
+                count = count + 1
+            }
+            let raw_output = bloodpi.tools.truncate.join_lines(stored_results)
+            let trunc = bloodpi.tools.truncate.truncate_head(
+                raw_output,
+                MAX_SAFE,
+                bloodpi.tools.truncate.DEFAULT_MAX_BYTES,
+            )
+            trunc = bloodpi.tools.truncate.with_totals(trunc, count, if output_bytes > 0 { output_bytes - 1 } else { 0 })
+            let output = trunc.content.clone()
+            let details_obj = bloodpi.core.json.Object.new()
+            let has_details = false
+            let notices: Vec<str> = []
+            if result_limit_reached {
+                notices.push("${effective_limit} results limit reached. Use limit=${effective_limit * 2} for more, or refine pattern".clone())
+                bloodpi.core.json.Object.push(mut details_obj, "resultLimitReached", bloodpi.tools.types.jnum_u64(effective_limit))
+                has_details = true
+            }
+            if trunc.truncated {
+                notices.push("${bloodpi.tools.truncate.format_size(bloodpi.tools.truncate.DEFAULT_MAX_BYTES)} limit reached".clone())
+                bloodpi.core.json.Object.push(mut details_obj, "truncation", bloodpi.tools.truncate.to_value(trunc))
+                has_details = true
+            }
+            if notices.len() > 0 {
+                let joined = ""
+                let ni: u64 = 0
+                while ni < notices.len() {
+                    if ni > 0 {
+                        joined = "${joined}. "
+                    }
+                    joined = "${joined}${notices[ni].clone()}"
+                    ni = ni + 1
+                }
+                output = "${output}\n\n[${joined}]".clone()
+            }
+            let details_opt = if has_details {
+                Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(details_obj.clone()))
+            } else {
+                Option<bloodpi.core.json.Value>.None
+            }
+            let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block(output)]
+            bloodpi.tools.types.success(blocks, details_opt, Option<bloodpi.core.json.Value>.None)
+        },
+    }
+}

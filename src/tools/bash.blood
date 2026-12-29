@@ -1,0 +1,456 @@
+namespace bloodpi.tools.bash
+
+const MAX_TIMEOUT_SECONDS: f64 = 2147483.647
+const MAX_TIMEOUT_NS: u64 = 2147483647000000
+const STRUCTURED_OUTPUT_MAX_BYTES: u64 = 1024 * 1024
+
+fn structured_output(text: str) -> (str, bool) {
+    let total = text.len()
+    if total <= STRUCTURED_OUTPUT_MAX_BYTES {
+        return (text.clone(), false)
+    }
+    let half = STRUCTURED_OUTPUT_MAX_BYTES / 2
+    let head_end = half
+    while head_end > 0 && head_end < total && text.byte(head_end) >= 128 && text.byte(head_end) < 192 {
+        head_end = head_end - 1
+    }
+    let tail_len = STRUCTURED_OUTPUT_MAX_BYTES - half
+    let tail_start = total - tail_len
+    while tail_start < total && text.byte(tail_start) >= 128 && text.byte(tail_start) < 192 {
+        tail_start = tail_start + 1
+    }
+    let head_text = text[0..head_end].clone()
+    let tail_text = text[tail_start..total].clone()
+    let omitted = total - STRUCTURED_OUTPUT_MAX_BYTES
+    ("${head_text}\n\n[... ${omitted} bytes omitted ...]\n\n${tail_text}", true)
+}
+
+struct TimeoutSpec {
+    pub ok: bool,
+    pub error: str,
+    pub nanoseconds: u64,
+    pub label: str,
+}
+
+fn parse_decimal_ns(raw: str) -> u64 {
+    let dot: Option<u64> = try {
+        Option<u64>.Some(std.text.find(raw, ".")?)
+    } catch {
+        std.NotFound { .. } => Option<u64>.None,
+    }
+    let (int_part, frac_part) = match dot {
+        .Some(idx) => (raw[0..idx].clone(), raw[idx+1..raw.len()].clone()),
+        .None => (raw.clone(), ""),
+    }
+    let int_val: u64 = try {
+        std.text.parse_u64(int_part)?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+    let frac_ns: u64 = 0
+    let digits: u64 = 0
+    let i: u64 = 0
+    while i < frac_part.len() && digits < 9 {
+        let b = frac_part.byte(i)
+        if b >= 48 && b <= 57 {
+            frac_ns = frac_ns * 10 + (b - 48).to_u64()
+            digits = digits + 1
+        }
+        i = i + 1
+    }
+    while digits < 9 {
+        frac_ns = frac_ns * 10
+        digits = digits + 1
+    }
+    int_val * 1_000_000_000 + frac_ns
+}
+
+fn validate_timeout(input: bloodpi.core.json.Value) -> TimeoutSpec {
+    let raw_opt = bloodpi.tools.types.get_number_text(input, "timeout")
+    match raw_opt {
+        .None => TimeoutSpec { ok: true, error: "", nanoseconds: 0, label: "" },
+        .Some(raw) => {
+            let parsed = try {
+                Option<f64>.Some(std.num.parse_f64(raw)?)
+            } catch {
+                std.Malformed { .. } => Option<f64>.None,
+            }
+            match parsed {
+                .None => TimeoutSpec { ok: false, error: "Invalid timeout: must be a finite number of seconds", nanoseconds: 0, label: raw.clone() },
+                .Some(seconds) => {
+                    let positive = seconds > 0.0
+                    if !positive {
+                        return TimeoutSpec { ok: false, error: "Invalid timeout: must be a finite number of seconds", nanoseconds: 0, label: raw.clone() }
+                    }
+                    let within = seconds <= MAX_TIMEOUT_SECONDS
+                    if !within {
+                        return TimeoutSpec { ok: false, error: "Invalid timeout: maximum is 2147483.647 seconds", nanoseconds: 0, label: raw.clone() }
+                    }
+                    let ns = parse_decimal_ns(raw)
+                    TimeoutSpec { ok: true, error: "", nanoseconds: ns, label: raw.clone() }
+                },
+            }
+        },
+    }
+}
+
+fn exit_code_number(exit: std.sys.Exit) -> u64 {
+    match exit {
+        .Code { code } => code.to_u64(),
+        .Signal { number } => 128u64 + number.to_u64(),
+        .Unknown => 1,
+    }
+}
+
+fn format_wall(tenths: u64) -> str {
+    if tenths == 0 {
+        return "0"
+    }
+    let whole = tenths / 10
+    let frac = tenths % 10
+    if frac == 0 {
+        return "${whole}".clone()
+    }
+    "${whole}.${frac}"
+}
+
+fn last_line_bytes(text: str) -> u64 {
+    let i = text.len()
+    while i > 0 {
+        if text.byte(i - 1) == 10 {
+            return text.len() - i
+        }
+        i = i - 1
+    }
+    text.len()
+}
+
+struct RunResult {
+    pub spawn_error: str,
+    pub timed_out: bool,
+    pub aborted: bool,
+    pub exit_code: u64,
+    pub output: str,
+    pub wall_ns: u64,
+}
+
+fn path_present(path: str) -> bool needs { std.sys.Fs } {
+    let ok = try {
+        let _st = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+fn find_shell() -> str needs { std.sys.Fs, std.sys.Env } {
+    if path_present("/bin/bash") {
+        return "/bin/bash"
+    }
+    let path_value = match std.sys.Env.var("PATH") {
+        .Some(v) => v.clone(),
+        .None => "",
+    }
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= path_value.len() {
+        let at_end = i == path_value.len()
+        if at_end || path_value.byte(i) == 58 {
+            let segment = path_value[start..i].clone()
+            let candidate = if segment.len() == 0 {
+                "/bash"
+            } else if segment.byte(segment.len() - 1) == 47 {
+                "${segment}bash"
+            } else {
+                "${segment}/bash"
+            }
+            if path_present(candidate) {
+                return candidate
+            }
+            start = i + 1
+        }
+        if at_end {
+            break
+        }
+        i = i + 1
+    }
+    "sh"
+}
+
+fn run_shell(command: str, cwd: str, timeout_ns: u64, abort_ns: u64) -> RunResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let cmd = std.sys.command(find_shell())
+    cmd.args.push("-c")
+    cmd.args.push(command.clone())
+    cmd.cwd = cwd.clone()
+    let options = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.MergeStdout,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: false,
+    }
+    let started = std.perf.now_ns()
+    let spawned = try {
+        Option<std.sys.IoChild>.Some(std.sys.spawn_io(cmd, options)?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return RunResult {
+                spawn_error: std.sys.IoKind.message(kind),
+                timed_out: false,
+                aborted: false,
+                exit_code: 1,
+                output: "",
+                wall_ns: 0,
+            }
+        },
+    }
+    let child = match spawned {
+        .Some(c) => c,
+        .None => return RunResult { spawn_error: "spawn failed", timed_out: false, aborted: false, exit_code: 1, output: "", wall_ns: 0 },
+    }
+    let buf = std.bytes.Bytes.new()
+    let collected: Vec<u8> = []
+    let child = child
+    let spawn_error = ""
+    let timed_out = false
+    let aborted = false
+    loop {
+        let now = std.perf.now_ns()
+        let elapsed = now - started
+        if abort_ns > 0 && elapsed >= abort_ns {
+            aborted = true
+            break
+        }
+        if timeout_ns > 0 && elapsed >= timeout_ns {
+            timed_out = true
+            break
+        }
+        let wait_ns: u64 = 20_000_000
+        if timeout_ns > 0 {
+            let remain = timeout_ns - elapsed
+            if remain < wait_ns {
+                wait_ns = remain
+            }
+        }
+        if abort_ns > 0 {
+            let remain_abort = abort_ns - elapsed
+            if remain_abort < wait_ns {
+                wait_ns = remain_abort
+            }
+        }
+        if wait_ns == 0 {
+            wait_ns = 1
+        }
+        let before = buf.len()
+        let read_result = try {
+            let n = child.read_stdout_within(mut buf, wait_ns)?
+            Option<u64>.Some(n)
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind == std.sys.IoKind.TimedOut {
+                    Option<u64>.Some(987654321012345)
+                } else {
+                    spawn_error = std.sys.IoKind.message(kind)
+                    Option<u64>.None
+                }
+            },
+        }
+        let n = match read_result {
+            .Some(v) => v,
+            .None => break,
+        }
+        if n == 0 {
+            break
+        }
+        if n == 987654321012345 {
+            continue
+        }
+        let after = buf.len()
+        let k = before
+        while k < after {
+            collected.push(buf.byte(k))
+            k = k + 1
+        }
+    }
+    if aborted || timed_out {
+        std.sys.IoChild.abort(move child)
+        let text = std.bytes.Bytes.from_vec(collected.clone()).into_str_lossy()
+        return RunResult {
+            spawn_error: spawn_error,
+            timed_out: timed_out,
+            aborted: aborted,
+            exit_code: 0,
+            output: text,
+            wall_ns: std.perf.now_ns() - started,
+        }
+    }
+    let exit_result = try {
+        Option<std.sys.Exit>.Some(child.wait()?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            spawn_error = std.sys.IoKind.message(kind)
+            Option<std.sys.Exit>.None
+        },
+    }
+    let code = match exit_result {
+        .Some(exit) => exit_code_number(exit),
+        .None => 1,
+    }
+    let text = std.bytes.Bytes.from_vec(collected.clone()).into_str_lossy()
+    RunResult {
+        spawn_error: spawn_error,
+        timed_out: false,
+        aborted: false,
+        exit_code: code,
+        output: text,
+        wall_ns: std.perf.now_ns() - started,
+    }
+}
+
+fn append_status(text: str, status: str) -> str {
+    if text.len() > 0 {
+        return "${text}\n\n${status}"
+    }
+    status.clone()
+}
+
+fn push_notice(mut obj: bloodpi.core.json.Object, key: str, value: bloodpi.core.json.Value) {
+    bloodpi.core.json.Object.push(mut obj, key, value)
+}
+
+pub fn execute_control(input: bloodpi.core.json.Value, cwd: str, abort_ms: Option<u64>) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let command = match bloodpi.tools.types.get_str(input, "command") {
+        .Some(v) => v.clone(),
+        .None => return bloodpi.tools.types.error("command must be a string"),
+    }
+    let timeout_spec = validate_timeout(input)
+    if !timeout_spec.ok {
+        return bloodpi.tools.types.error(timeout_spec.error)
+    }
+    let cwd_ok = bloodpi.tools.paths.path_exists_access(cwd)
+    if !cwd_ok {
+        return bloodpi.tools.types.error("Working directory does not exist: ${cwd}\nCannot execute bash commands.".clone())
+    }
+    let abort_ns: u64 = match abort_ms {
+        .Some(ms) => ms * 1_000_000
+        .None => 0,
+    }
+    let run = run_shell(command, cwd, timeout_spec.nanoseconds, abort_ns)
+    if run.spawn_error.len() > 0 {
+        return bloodpi.tools.types.error(run.spawn_error)
+    }
+    let full_text = run.output.clone()
+    let last_line_size = last_line_bytes(full_text)
+    let trunc = bloodpi.tools.truncate.truncate_tail(
+        full_text,
+        bloodpi.tools.truncate.DEFAULT_MAX_LINES,
+        bloodpi.tools.truncate.DEFAULT_MAX_BYTES,
+    )
+    let actually_truncated = trunc.total_lines > bloodpi.tools.truncate.DEFAULT_MAX_LINES || trunc.total_bytes > bloodpi.tools.truncate.DEFAULT_MAX_BYTES
+    let details_obj = bloodpi.core.json.Object.new()
+    let full_path = ""
+    let full_error = ""
+    let saved_ok = false
+    if actually_truncated {
+        let logged = bloodpi.tools.io.write_temp_log(full_text, "pi-bash")
+        match logged.0 {
+            .Some(p) => {
+                full_path = p.clone()
+                saved_ok = true
+            },
+            .None => {
+                match logged.1 {
+                    .Some(e) => full_error = e.clone(),
+                    .None => full_error = "unknown error",
+                }
+            },
+        }
+    }
+    let output_text = ""
+    if run.timed_out {
+        output_text = full_text.clone()
+        let status = "Command timed out after ${timeout_spec.label} seconds".clone()
+        return bloodpi.tools.types.error(append_status(output_text, status))
+    }
+    if run.aborted {
+        output_text = full_text.clone()
+        return bloodpi.tools.types.error(append_status(output_text, "Command aborted"))
+    }
+    let trunc_value = bloodpi.tools.truncate.to_value(trunc)
+    let display_text = trunc.content.clone()
+    if actually_truncated {
+        let file_note = if saved_ok {
+            "Full output: ${full_path}".clone()
+        } else {
+            "Could not save the full output: ${full_error}".clone()
+        }
+        let start_line = trunc.total_lines - trunc.output_lines + 1
+        let end_line = trunc.total_lines
+        if trunc.last_line_partial {
+            let line_size = bloodpi.tools.truncate.format_size(last_line_size)
+            let shown_size = bloodpi.tools.truncate.format_size(trunc.output_bytes)
+            display_text = "${display_text}\n\n[Showing last ${shown_size} of line ${start_line} (line is ${line_size}). ${file_note}]".clone()
+        } else {
+            let by_lines = match trunc.truncated_by {
+                .Some(kind) => kind.clone() == "lines",
+                .None => false,
+            }
+            if by_lines {
+                display_text = "${display_text}\n\n[Showing lines ${start_line}-${end_line} of ${trunc.total_lines}. ${file_note}]".clone()
+            } else {
+                let limit_size = bloodpi.tools.truncate.format_size(bloodpi.tools.truncate.DEFAULT_MAX_BYTES)
+                display_text = "${display_text}\n\n[Showing lines ${start_line}-${end_line} of ${trunc.total_lines} (${limit_size} limit). ${file_note}]".clone()
+            }
+        }
+        push_notice(mut details_obj, "truncation", trunc_value)
+        if saved_ok {
+            push_notice(mut details_obj, "fullOutputPath", bloodpi.core.json.Value.String(full_path.clone()))
+        } else {
+            push_notice(mut details_obj, "fullOutputError", bloodpi.core.json.Value.String(full_error.clone()))
+        }
+    }
+    let final_text = if display_text.len() > 0 { display_text.clone() } else { "(no output)" }
+    let elapsed_ms = run.wall_ns / 1_000_000
+    let tenths = (elapsed_ms + 50) / 100
+    let structured = bloodpi.core.json.Object.new()
+    let structured_out = structured_output(full_text)
+    push_notice(mut structured, "output", bloodpi.core.json.Value.String(structured_out.0.clone()))
+    push_notice(mut structured, "truncated", bloodpi.core.json.Value.Bool(structured_out.1))
+    if structured_out.1 {
+        if saved_ok {
+            push_notice(mut structured, "full_output_path", bloodpi.core.json.Value.String(full_path.clone()))
+        } else {
+            push_notice(mut structured, "full_output_error", bloodpi.core.json.Value.String(full_error.clone()))
+        }
+    }
+    push_notice(mut structured, "exit_code", bloodpi.tools.types.jnum_u64(run.exit_code))
+    push_notice(mut structured, "wall_time_seconds", bloodpi.tools.types.jnum_raw(format_wall(tenths)))
+    let details_opt = if actually_truncated {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(details_obj.clone()))
+    } else {
+        Option<bloodpi.core.json.Value>.None
+    }
+    if run.exit_code != 0 {
+        let status = "Command exited with code ${run.exit_code}".clone()
+        let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block(append_status(final_text, status))]
+        return bloodpi.tools.types.ToolResult {
+            content: blocks,
+            details: details_opt,
+            is_error: true,
+            structured: Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(structured.clone())),
+        }
+    }
+    let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block(final_text)]
+    bloodpi.tools.types.success(blocks, details_opt, Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(structured.clone())))
+}
+
+pub fn execute(input: bloodpi.core.json.Value, cwd: str) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    execute_control(input, cwd, Option<u64>.None)
+}
+
+pub fn execute_abort_after(input: bloodpi.core.json.Value, cwd: str, ms: u64) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    execute_control(input, cwd, Option<u64>.Some(ms))
+}

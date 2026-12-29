@@ -1,0 +1,204 @@
+namespace bloodpi.tools.ls
+
+const MAX_SAFE: u64 = 9007199254740991
+
+fn lower_ascii(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            let c = b - 65 + 97
+            let ch = ""
+            // Convert single ASCII byte to a one-character string.
+            let digits = "abcdefghijklmnopqrstuvwxyz"
+            let idx = (c - 97).to_u64()
+            ch = digits[idx..idx+1].clone()
+            out = "${out}${ch}"
+        } else {
+            out = "${out}${s[i..i+1].clone()}"
+        }
+        i = i + 1
+    }
+    out
+}
+
+fn cmp_ascii(a: str, b: str) -> i64 {
+    let la = a.len()
+    let lb = b.len()
+    let n = if la < lb { la } else { lb }
+    let i: u64 = 0
+    while i < n {
+        let ca = a.byte(i)
+        let cb = b.byte(i)
+        if ca < cb {
+            return 0 - 1
+        }
+        if ca > cb {
+            return 1
+        }
+        i = i + 1
+    }
+    if la < lb {
+        return 0 - 1
+    }
+    if la > lb {
+        return 1
+    }
+    0
+}
+
+fn parse_limit(input: bloodpi.core.json.Value, fallback: u64) -> u64 {
+    match bloodpi.tools.types.get_number_text(input, "limit") {
+        .None => fallback,
+        .Some(raw) => {
+            let parsed = try {
+                Option<u64>.Some(std.text.parse_u64(raw)?)
+            } catch {
+                std.Malformed { .. } => {
+                    let as_float = try {
+                        Option<f64>.Some(std.num.parse_f64(raw)?)
+                    } catch {
+                        std.Malformed { .. } => Option<f64>.None,
+                    }
+                    match as_float {
+                        .Some(f) => {
+                            if f < 1.0 {
+                                Option<u64>.Some(1)
+                            } else if f > 9007199254740991.0 {
+                                Option<u64>.Some(MAX_SAFE)
+                            } else {
+                                Option<u64>.Some(1)
+                            }
+                        },
+                        .None => Option<u64>.Some(fallback),
+                    }
+                },
+                std.Overflow { .. } => Option<u64>.Some(MAX_SAFE),
+            }
+            match parsed {
+                .Some(v) => if v < 1 { 1 } else { v },
+                .None => fallback,
+            }
+        },
+    }
+}
+
+pub fn execute(input: bloodpi.core.json.Value, cwd: str) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env } {
+    let raw_path = match bloodpi.tools.types.get_str(input, "path") {
+        .Some(v) => v.clone(),
+        .None => ".",
+    }
+    let path = if raw_path.len() == 0 { "." } else { raw_path.clone() }
+    let candidates = bloodpi.tools.paths.read_candidates(path, cwd)
+    let lookup = bloodpi.tools.paths.lookup_exists(candidates)
+    if lookup.kind != "found" {
+        return bloodpi.tools.types.error("Path not found: ${lookup.absolute}".clone())
+    }
+    let dir_path = lookup.absolute.clone()
+    let dir_is_dir = try {
+        let resolved_root = std.sys.Fs.resolve(dir_path)?
+        let root_stat = std.sys.Fs.lstat(resolved_root)?
+        root_stat.kind == std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !dir_is_dir {
+        return bloodpi.tools.types.error("Not a directory: ${dir_path}".clone())
+    }
+    let effective_limit = parse_limit(input, 500)
+    let listed = bloodpi.tools.io.list_dir_names(dir_path)
+    if !listed.0 {
+        return bloodpi.tools.types.error("Cannot read directory: ${listed.2}".clone())
+    }
+    let names = listed.1.clone()
+    let keyed: Vec<str> = []
+    for name in names.clone() {
+        keyed.push(lower_ascii(name))
+    }
+    // Stable insertion sort names by lowercase key.
+    let order: Vec<u64> = []
+    let oi: u64 = 0
+    while oi < names.len() {
+        order.push(oi)
+        oi = oi + 1
+    }
+    let i: u64 = 1
+    while i < order.len() {
+        let key_idx = order[i]
+        let key_low = keyed[key_idx].clone()
+        let j: u64 = i
+        while j > 0 && cmp_ascii(keyed[order[j - 1]].clone(), key_low) > 0 {
+            order[j] = order[j - 1]
+            j = j - 1
+        }
+        order[j] = key_idx
+        i = i + 1
+    }
+    let results: Vec<str> = []
+    let entry_limit_reached = false
+    let idx: u64 = 0
+    while idx < order.len() {
+        if results.len() >= effective_limit {
+            entry_limit_reached = true
+            break
+        }
+        let name = names[order[idx]].clone()
+        let full_path = if dir_path == "/" { "/${name}" } else { "${dir_path}/${name}" }
+        let is_dir = try {
+            let resolved_entry = std.sys.Fs.resolve(full_path)?
+            let st = std.sys.Fs.lstat(resolved_entry)?
+            st.kind == std.sys.FileKind.Dir
+        } catch {
+            std.sys.IoError { .. } => {
+                idx = idx + 1
+                continue
+            },
+        }
+        if is_dir {
+            results.push("${name}/")
+        } else {
+            results.push(name.clone())
+        }
+        idx = idx + 1
+    }
+    if results.len() == 0 {
+        let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block("(empty directory)")]
+        return bloodpi.tools.types.success(blocks, Option<bloodpi.core.json.Value>.None, Option<bloodpi.core.json.Value>.None)
+    }
+    let raw_output = bloodpi.tools.truncate.join_lines(results)
+    let trunc = bloodpi.tools.truncate.truncate_head(raw_output, MAX_SAFE, bloodpi.tools.truncate.DEFAULT_MAX_BYTES)
+    let output = trunc.content.clone()
+    let details_obj = bloodpi.core.json.Object.new()
+    let has_details = false
+    let notices: Vec<str> = []
+    if entry_limit_reached {
+        notices.push("${effective_limit} entries limit reached. Use limit=${effective_limit * 2} for more".clone())
+        bloodpi.core.json.Object.push(mut details_obj, "entryLimitReached", bloodpi.tools.types.jnum_u64(effective_limit))
+        has_details = true
+    }
+    if trunc.truncated {
+        notices.push("${bloodpi.tools.truncate.format_size(bloodpi.tools.truncate.DEFAULT_MAX_BYTES)} limit reached".clone())
+        bloodpi.core.json.Object.push(mut details_obj, "truncation", bloodpi.tools.truncate.to_value(trunc))
+        has_details = true
+    }
+    if notices.len() > 0 {
+        let joined = ""
+        let ni: u64 = 0
+        while ni < notices.len() {
+            if ni > 0 {
+                joined = "${joined}. "
+            }
+            joined = "${joined}${notices[ni].clone()}"
+            ni = ni + 1
+        }
+        output = "${output}\n\n[${joined}]".clone()
+    }
+    let details_opt = if has_details {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(details_obj.clone()))
+    } else {
+        Option<bloodpi.core.json.Value>.None
+    }
+    let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block(output)]
+    bloodpi.tools.types.success(blocks, details_opt, Option<bloodpi.core.json.Value>.None)
+}

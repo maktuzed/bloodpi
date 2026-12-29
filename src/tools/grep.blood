@@ -1,0 +1,431 @@
+namespace bloodpi.tools.grep
+
+const MAX_SAFE: u64 = 9007199254740991
+const DEFAULT_LIMIT: u64 = 100
+const GREP_LINE: u64 = 500
+
+fn parse_limit(input: bloodpi.core.json.Value, fallback: u64) -> u64 {
+    match bloodpi.tools.types.get_number_text(input, "limit") {
+        .None => fallback,
+        .Some(raw) => {
+            let parsed = try {
+                Option<u64>.Some(std.text.parse_u64(raw)?)
+            } catch {
+                std.Malformed { .. } => {
+                    let as_float = try {
+                        Option<f64>.Some(std.num.parse_f64(raw)?)
+                    } catch {
+                        std.Malformed { .. } => Option<f64>.None,
+                    }
+                    match as_float {
+                        .Some(f) => {
+                            if f < 1.0 {
+                                Option<u64>.Some(1)
+                            } else {
+                                Option<u64>.Some(1)
+                            }
+                        },
+                        .None => Option<u64>.Some(fallback),
+                    }
+                },
+                std.Overflow { .. } => Option<u64>.Some(MAX_SAFE),
+            }
+            match parsed {
+                .Some(v) => if v < 1 { 1 } else { v },
+                .None => fallback,
+            }
+        },
+    }
+}
+
+fn parse_context(input: bloodpi.core.json.Value) -> u64 {
+    match bloodpi.tools.types.get_number_text(input, "context") {
+        .None => 0,
+        .Some(raw) => {
+            let parsed = try {
+                Option<u64>.Some(std.text.parse_u64(raw)?)
+            } catch {
+                std.Malformed { .. } => Option<u64>.None,
+                std.Overflow { .. } => Option<u64>.Some(MAX_SAFE),
+            }
+            match parsed {
+                .Some(v) => if v > MAX_SAFE { MAX_SAFE } else { v },
+                .None => 0,
+            }
+        },
+    }
+}
+
+fn strip_glob_prefix(glob: str) -> str {
+    let negated = glob.starts_with("!")
+    let rest = if negated { glob[1..glob.len()].clone() } else { glob.clone() }
+    let out = rest.clone()
+    while out.starts_with("./") {
+        out = out[2..out.len()].clone()
+    }
+    if negated {
+        return "!${out}"
+    }
+    out
+}
+
+fn basename(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == 47 {
+        end = end - 1
+    }
+    let i = end
+    while i > 0 {
+        if path.byte(i - 1) == 47 {
+            return path[i..end].clone()
+        }
+        i = i - 1
+    }
+    path[0..end].clone()
+}
+
+fn format_path(file_path: str, search_path: str, is_directory: bool) -> str {
+    if !is_directory {
+        return basename(file_path)
+    }
+    let root = if search_path.len() > 1 && search_path.byte(search_path.len() - 1) == 47 {
+        search_path[0..search_path.len() - 1].clone()
+    } else {
+        search_path.clone()
+    }
+    let resolved = if file_path.starts_with("/") {
+        file_path.clone()
+    } else {
+        "${root}/${file_path}"
+    }
+    let prefix = "${root}/"
+    let relative = if resolved.starts_with(prefix) {
+        resolved[prefix.len()..resolved.len()].clone()
+    } else {
+        file_path.clone()
+    }
+    if relative.len() > 0 && !relative.starts_with("..") {
+        return bloodpi.tools.paths.normalize_posix(relative)
+    }
+    basename(file_path)
+}
+
+fn strip_line_terminator(text: str) -> str {
+    let n = text.len()
+    if n >= 2 && text.byte(n - 2) == 13 && text.byte(n - 1) == 10 {
+        return text[0..n - 2].clone()
+    }
+    if n >= 1 {
+        let last = text.byte(n - 1)
+        if last == 10 || last == 13 {
+            return text[0..n - 1].clone()
+        }
+    }
+    text.clone()
+}
+
+fn trim_text(s: str) -> str {
+    let start: u64 = 0
+    let end = s.len()
+    while start < end {
+        let b = s.byte(start)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            start = start + 1
+        } else {
+            break
+        }
+    }
+    while end > start {
+        let b = s.byte(end - 1)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            end = end - 1
+        } else {
+            break
+        }
+    }
+    s[start..end].clone()
+}
+
+fn exit_code(exit: std.sys.Exit) -> i64 {
+    match exit {
+        .Code { code } => code.to_i64(),
+        .Signal { number } => number.to_i64(),
+        .Unknown => 1,
+    }
+}
+
+fn get_utf8_data_field(value: bloodpi.core.json.Value) -> str {
+    match bloodpi.core.json.Value.get(value, "text") {
+        .Some(found) => match found.as_str() {
+            .Some(s) => s.clone(),
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+fn json_u64(value: Option<bloodpi.core.json.Value>) -> Option<u64> {
+    match value {
+        .None => Option<u64>.None,
+        .Some(v) => match v.as_number_text() {
+            .Some(raw) => try {
+                Option<u64>.Some(std.text.parse_u64(raw)?)
+            } catch {
+                std.Malformed { .. } => Option<u64>.None,
+                std.Overflow { .. } => Option<u64>.None,
+            },
+            .None => Option<u64>.None,
+        },
+    }
+}
+
+struct RgEvent {
+    pub kind: str,
+    pub path: str,
+    pub line_number: u64,
+    pub text: str,
+}
+
+fn parse_event(line: str) -> Option<RgEvent> {
+    let parsed = try {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.parse(line)?)
+    } catch {
+        bloodpi.core.json.Error { .. } => Option<bloodpi.core.json.Value>.None,
+    }
+    let value = match parsed {
+        .Some(v) => v,
+        .None => return Option<RgEvent>.None,
+    }
+    let kind = match bloodpi.tools.types.get_str(value, "type") {
+        .Some(s) => s.clone(),
+        .None => return Option<RgEvent>.None,
+    }
+    if kind != "match" && kind != "context" {
+        return Option<RgEvent>.None
+    }
+    let data = match bloodpi.core.json.Value.get(value, "data") {
+        .Some(v) => v,
+        .None => return Option<RgEvent>.None,
+    }
+    let path_value = match bloodpi.core.json.Value.get(data, "path") {
+        .Some(v) => v,
+        .None => return Option<RgEvent>.None,
+    }
+    let path_text = get_utf8_data_field(path_value)
+    if path_text.len() == 0 {
+        return Option<RgEvent>.None
+    }
+    let line_num_opt = json_u64(bloodpi.core.json.Value.get(data, "line_number"))
+    let line_num = match line_num_opt {
+        .Some(n) => n,
+        .None => return Option<RgEvent>.None,
+    }
+    let lines_value = match bloodpi.core.json.Value.get(data, "lines") {
+        .Some(v) => v,
+        .None => bloodpi.core.json.Value.Null,
+    }
+    let line_text = get_utf8_data_field(lines_value)
+    Option<RgEvent>.Some(RgEvent { kind: kind, path: path_text, line_number: line_num, text: line_text })
+}
+
+pub fn execute(input: bloodpi.core.json.Value, cwd: str) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let pattern = match bloodpi.tools.types.get_str(input, "pattern") {
+        .Some(v) => v.clone(),
+        .None => return bloodpi.tools.types.error("pattern must be a string"),
+    }
+    let raw_path = match bloodpi.tools.types.get_str(input, "path") {
+        .Some(v) => v.clone(),
+        .None => ".",
+    }
+    let path_arg = if raw_path.len() == 0 { "." } else { raw_path.clone() }
+    let candidates = bloodpi.tools.paths.read_candidates(path_arg, cwd)
+    let lookup = bloodpi.tools.paths.lookup_exists(candidates)
+    if lookup.kind != "found" {
+        return bloodpi.tools.types.error("Path not found: ${lookup.absolute}".clone())
+    }
+    let search_path = lookup.absolute.clone()
+    let is_directory = try {
+        let resolved = std.sys.Fs.resolve(search_path)?
+        let st = std.sys.Fs.lstat(resolved)?
+        st.kind == std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind == std.sys.IoKind.NotFound {
+                return bloodpi.tools.types.error("Path not found: ${search_path}".clone())
+            }
+            return bloodpi.tools.types.error("Could not check ${search_path}: ${std.sys.IoKind.message(kind)}".clone())
+        },
+    }
+    let ignore_case_opt = bloodpi.tools.types.get_bool(input, "ignoreCase")
+    let ignore_case = match ignore_case_opt { .Some(v) => v, .None => false }
+    let literal_opt = bloodpi.tools.types.get_bool(input, "literal")
+    let literal = match literal_opt { .Some(v) => v, .None => false }
+    let glob_opt = bloodpi.tools.types.get_str(input, "glob")
+    let context_value = parse_context(input)
+    let effective_limit = parse_limit(input, DEFAULT_LIMIT)
+    let cmd = std.sys.command("rg")
+    cmd.args.push("--no-config")
+    cmd.args.push("--sort")
+    cmd.args.push("path")
+    cmd.args.push("--json")
+    cmd.args.push("--line-number")
+    cmd.args.push("--color=never")
+    cmd.args.push("--hidden")
+    if ignore_case {
+        cmd.args.push("--ignore-case")
+    }
+    if literal {
+        cmd.args.push("--fixed-strings")
+    }
+    match glob_opt {
+        .Some(g) => {
+            if g.len() > 0 {
+                cmd.args.push("--glob")
+                cmd.args.push(strip_glob_prefix(g))
+            }
+        },
+        .None => (),
+    }
+    if context_value > 0 {
+        cmd.args.push("--context")
+        cmd.args.push("${context_value}")
+    }
+    cmd.args.push("--")
+    cmd.args.push(pattern.clone())
+    if is_directory {
+        cmd.args.push(".")
+        cmd.cwd = search_path.clone()
+    } else {
+        cmd.args.push(search_path.clone())
+    }
+    let run = try {
+        Option<std.sys.Output>.Some(std.sys.Process.run_status(cmd)?)
+    } catch {
+        std.sys.IoError { kind, .. } => return bloodpi.tools.types.error("Failed to run ripgrep: ${std.sys.IoKind.message(kind)}".clone()),
+    }
+    let output = match run {
+        .Some(o) => o,
+        .None => return bloodpi.tools.types.error("Failed to run ripgrep"),
+    }
+    let code = exit_code(output.status)
+    if code != 0 && code != 1 {
+        let message = trim_text(output.stderr)
+        if message.len() > 0 {
+            return bloodpi.tools.types.error(message)
+        }
+        return bloodpi.tools.types.error("ripgrep exited with code ${code}".clone())
+    }
+    let output_lines: Vec<str> = []
+    let match_count: u64 = 0
+    let match_limit_reached = false
+    let lines_truncated = false
+    let output_bytes: u64 = 0
+    let output_line_count: u64 = 0
+    let last_file = ""
+    let limit_hit = false
+    let trailing_context_end: u64 = 0
+    let done = false
+    let raw_lines = bloodpi.tools.truncate.split_all_lines(output.stdout)
+    for raw_line in raw_lines {
+        if done || trim_text(raw_line).len() == 0 {
+            continue
+        }
+        let event_opt = parse_event(raw_line)
+        let event = match event_opt {
+            .Some(e) => e,
+            .None => continue,
+        }
+        let is_match = event.kind == "match"
+        let file_path = event.path.clone()
+        let line_number = event.line_number
+        let sanitized = strip_line_terminator(event.text)
+        let trunc_line_result = bloodpi.tools.truncate.truncate_line(sanitized, GREP_LINE)
+        let truncated_text = trunc_line_result.0.clone()
+        let was_truncated = trunc_line_result.1
+        if was_truncated {
+            lines_truncated = true
+        }
+        let relative_path = format_path(file_path, search_path, is_directory)
+        let rendered = if is_match {
+            "${relative_path}:${line_number}: ${truncated_text}".clone()
+        } else {
+            "${relative_path}-${line_number}- ${truncated_text}".clone()
+        };
+        if !limit_hit {
+            last_file = file_path.clone()
+            if output_bytes == 0 || output_bytes - 1 <= bloodpi.tools.truncate.DEFAULT_MAX_BYTES {
+                output_lines.push(rendered.clone())
+            }
+            output_bytes = output_bytes + rendered.len() + 1
+            output_line_count = output_line_count + 1
+            if !is_match {
+                continue
+            }
+            match_count = match_count + 1
+            if match_count >= effective_limit {
+                limit_hit = true
+                trailing_context_end = line_number + context_value
+            }
+            continue
+        }
+        let in_window = file_path == last_file && line_number <= trailing_context_end
+        if in_window {
+            last_file = file_path.clone()
+            if output_bytes == 0 || output_bytes - 1 <= bloodpi.tools.truncate.DEFAULT_MAX_BYTES {
+                output_lines.push(rendered.clone())
+            }
+            output_bytes = output_bytes + rendered.len() + 1
+            output_line_count = output_line_count + 1
+        }
+        if is_match {
+            match_limit_reached = true
+        }
+        if match_limit_reached && !(in_window && line_number < trailing_context_end) {
+            done = true
+        }
+    }
+    if match_count == 0 {
+        return bloodpi.tools.types.success_text("No matches found")
+    }
+    let raw_output = bloodpi.tools.truncate.join_lines(output_lines)
+    let trunc = bloodpi.tools.truncate.truncate_head(raw_output, MAX_SAFE, bloodpi.tools.truncate.DEFAULT_MAX_BYTES)
+    trunc = bloodpi.tools.truncate.with_totals(trunc, output_line_count, if output_bytes > 0 { output_bytes - 1 } else { 0 })
+    let text = trunc.content.clone()
+    let details_obj = bloodpi.core.json.Object.new()
+    let has_details = false
+    let notices: Vec<str> = []
+    if match_limit_reached {
+        notices.push("${effective_limit} matches limit reached. Use limit=${effective_limit * 2} for more, or refine pattern".clone())
+        bloodpi.core.json.Object.push(mut details_obj, "matchLimitReached", bloodpi.tools.types.jnum_u64(effective_limit))
+        has_details = true
+    }
+    if trunc.truncated {
+        notices.push("${bloodpi.tools.truncate.format_size(bloodpi.tools.truncate.DEFAULT_MAX_BYTES)} limit reached".clone())
+        bloodpi.core.json.Object.push(mut details_obj, "truncation", bloodpi.tools.truncate.to_value(trunc))
+        has_details = true
+    }
+    if lines_truncated {
+        notices.push("Some lines truncated to ${GREP_LINE} chars. Use read tool to see full lines".clone())
+        bloodpi.core.json.Object.push(mut details_obj, "linesTruncated", bloodpi.core.json.Value.Bool(true))
+        has_details = true
+    }
+    if notices.len() > 0 {
+        let joined = ""
+        let ni: u64 = 0
+        while ni < notices.len() {
+            if ni > 0 {
+                joined = "${joined}. "
+            }
+            joined = "${joined}${notices[ni].clone()}"
+            ni = ni + 1
+        }
+        text = "${text}\n\n[${joined}]".clone()
+    }
+    let details_opt = if has_details {
+        Option<bloodpi.core.json.Value>.Some(bloodpi.core.json.Value.Object(details_obj.clone()))
+    } else {
+        Option<bloodpi.core.json.Value>.None
+    }
+    let blocks: Vec<bloodpi.core.json.Value> = [bloodpi.tools.types.text_block(text)]
+    bloodpi.tools.types.success(blocks, details_opt, Option<bloodpi.core.json.Value>.None)
+}

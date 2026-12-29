@@ -44,7 +44,7 @@ Triage: epic — 40 leaf tasks in five stages, cross-system compatibility contra
   Bad paths: Anthropic stream/tool/image mismatch; Gemini function call or usage mismatch (`TZ.md FR-07, FR-19; NFR-01, NFR-02, NFR-06`).
 - [x] 13 Implement the agent loop: turns, tool execution, steering, abort, retries and compaction triggers -- `tasks/13-agent-loop.md` -- G12 -> G13 -- `scenarios/13-agent-loop.feature`
   Bad paths: Tool error corrupts or hangs the turn; Abort during stream leaves dangling tool call (`TZ.md FR-05, FR-18; NFR-01, NFR-02, NFR-05`).
-- [ ] 14 Implement built-in tools bash, read, edit, write, grep, find and ls -- `tasks/14-builtin-tools.md` -- G13 -> G14 -- `scenarios/14-builtin-tools.feature`
+- [x] 14 Implement built-in tools bash, read, edit, write, grep, find and ls -- `tasks/14-builtin-tools.md` -- G13 -> G14 -- `scenarios/14-builtin-tools.feature`
   Bad paths: Truncation or image read differs from reference; Failed edit/write mutates the target (`TZ.md FR-06, FR-17; NFR-01, NFR-02, NFR-05, NFR-06`).
 - [ ] 15 Implement the CLI, headless modes and JSONL RPC server -- `tasks/15-cli-rpc.md` -- G14 -> G15 -- `scenarios/15-cli-rpc.feature`
   Bad paths: Unknown flag or conflicting mode still creates a session; Out-of-order or uncorrelated RPC events (`TZ.md FR-02, FR-03, FR-05; NFR-01, NFR-02, NFR-06`).

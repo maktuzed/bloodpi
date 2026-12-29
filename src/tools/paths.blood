@@ -1,0 +1,534 @@
+namespace bloodpi.tools.paths
+
+pub struct Candidate {
+    pub spelling: str,
+    pub absolute: str,
+}
+
+pub struct Lookup {
+    pub kind: str,
+    pub spelling: str,
+    pub absolute: str,
+    pub error: str,
+}
+
+fn utf8_len_at(b: u8) -> u64 {
+    if b < 128 {
+        1
+    } else if b < 224 {
+        2
+    } else if b < 240 {
+        3
+    } else {
+        4
+    }
+}
+
+pub fn normalize_posix(p: str) -> str {
+    if p.len() == 0 {
+        return "."
+    }
+    let absolute = p.byte(0) == 47
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while true {
+        let at_end = i == p.len()
+        let is_sep = at_end || p.byte(i) == 47
+        if is_sep {
+            if i > start {
+                let seg = p[start..i].clone()
+                if seg == "." {
+                    ()
+                } else if seg == ".." {
+                    if parts.len() > 0 && parts[parts.len() - 1].clone() != ".." {
+                        let _ = parts.try_pop()
+                    } else if !absolute {
+                        parts.push("..")
+                    }
+                } else {
+                    parts.push(seg)
+                }
+            }
+            start = i + 1
+        }
+        if at_end {
+            break
+        }
+        i = i + 1
+    }
+    let joined = ""
+    for j in 0..parts.len() {
+        if j > 0 {
+            joined = "${joined}/"
+        }
+        joined = "${joined}${parts[j].clone()}"
+    }
+    if absolute {
+        if joined.len() == 0 {
+            return "/"
+        }
+        return "/${joined}"
+    }
+    if joined.len() == 0 {
+        return "."
+    }
+    joined
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("HOME") {
+        .Some(v) => v.clone(),
+        .None => "/",
+    }
+}
+
+fn hex_val(b: u8) -> Option<u64> {
+    if b >= 48 && b <= 57 {
+        return .Some(byte_to_u64(b) - 48)
+    }
+    if b >= 97 && b <= 102 {
+        return .Some(byte_to_u64(b) - 87)
+    }
+    if b >= 65 && b <= 70 {
+        return .Some(byte_to_u64(b) - 55)
+    }
+    .None
+}
+
+fn byte_to_u64(b: u8) -> u64 {
+    let parsed = try {
+        std.text.parse_u64("${b}")?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+    parsed
+}
+
+fn ascii_from_code(code: u64) -> str {
+    if code == 32 {
+        return " "
+    }
+    if code == 37 {
+        return "%"
+    }
+    if code >= 48 && code <= 57 {
+        return slice_one("0123456789", code - 48)
+    }
+    if code >= 65 && code <= 90 {
+        return slice_one("ABCDEFGHIJKLMNOPQRSTUVWXYZ", code - 65)
+    }
+    if code >= 97 && code <= 122 {
+        return slice_one("abcdefghijklmnopqrstuvwxyz", code - 97)
+    }
+    if code == 47 {
+        return "/"
+    }
+    if code == 46 {
+        return "."
+    }
+    if code == 45 {
+        return "-"
+    }
+    if code == 95 {
+        return "_"
+    }
+    "?"
+}
+
+fn slice_one(s: str, idx: u64) -> str {
+    s[idx..idx+1].clone()
+}
+
+pub fn percent_decode(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 37 && i + 2 < s.len() {
+            let h1 = hex_val(s.byte(i + 1))
+            let h2 = hex_val(s.byte(i + 2))
+            match (h1, h2) {
+                (.Some(a), .Some(b)) => {
+                    let code = a * 16 + b
+                    if code < 128 {
+                        out = "${out}${ascii_from_code(code)}"
+                        i = i + 3
+                        continue
+                    }
+                },
+                _ => (),
+            }
+        }
+        let step = utf8_len_at(s.byte(i))
+        let end = i + step
+        if end > s.len() {
+            end = s.len()
+        }
+        out = "${out}${s[i..end].clone()}"
+        i = end
+    }
+    out
+}
+
+pub fn expand_path(p: str) -> str needs { std.sys.Env } {
+    if p == "~" {
+        return home_dir()
+    }
+    if p.starts_with("~/") {
+        let rest = p[2..p.len()].clone()
+        return normalize_posix("${home_dir()}/${rest}")
+    }
+    if p.starts_with("file://") {
+        let rest = p[7..p.len()].clone()
+        if rest.starts_with("localhost/") {
+            rest = rest[9..rest.len()].clone()
+        } else if rest.starts_with("/") {
+            ()
+        } else {
+            let found: Option<u64> = try {
+                Option<u64>.Some(std.text.find(rest, "/")?)
+            } catch {
+                std.NotFound { .. } => Option<u64>.None,
+            }
+            match found {
+                .Some(slash) => rest = rest[slash..rest.len()].clone(),
+                .None => return p.clone(),
+            }
+        }
+        return percent_decode(rest)
+    }
+    p.clone()
+}
+
+pub fn resolve_to_cwd(file_path: str, cwd: str) -> str needs { std.sys.Env } {
+    let expanded = expand_path(file_path)
+    if expanded.len() > 0 && expanded.byte(0) == 47 {
+        return normalize_posix(expanded)
+    }
+    let base = normalize_posix(cwd)
+    if base == "/" {
+        return normalize_posix("/${expanded}")
+    }
+    normalize_posix("${base}/${expanded}")
+}
+
+pub fn replace_unicode_spaces_with_plain(s: str) -> str {
+    let out = s.clone()
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, " ", " ")
+    out = std.text.replace(out, "　", " ")
+    out
+}
+
+fn replace_narrow_before_ampm(s: str) -> str {
+    let out = s.clone()
+    let i: u64 = 0
+    let result = ""
+    let narrow = " "
+    while i < out.len() {
+        if out.byte(i) == 32 && i + 3 < out.len() && out.byte(i + 3) == 46 {
+            let b1 = out.byte(i + 1)
+            let b2 = out.byte(i + 2)
+            let upper = (b1 == 65 && b2 == 77) || (b1 == 80 && b2 == 77)
+            let lower = (b1 == 97 && b2 == 109) || (b1 == 112 && b2 == 109)
+            if upper || lower {
+                result = "${result}${narrow}${out[i+1..i+4].clone()}"
+                i = i + 4
+                continue
+            }
+        }
+        let step = utf8_len_at(out.byte(i))
+        let end = i + step
+        if end > out.len() {
+            end = out.len()
+        }
+        result = "${result}${out[i..end].clone()}"
+        i = end
+    }
+    result
+}
+
+fn decompose_common(s: str) -> str {
+    let out = s.clone()
+    out = std.text.replace(out, "é", "é")
+    out = std.text.replace(out, "è", "è")
+    out = std.text.replace(out, "ê", "ê")
+    out = std.text.replace(out, "ë", "ë")
+    out = std.text.replace(out, "à", "à")
+    out = std.text.replace(out, "â", "â")
+    out = std.text.replace(out, "ä", "ä")
+    out = std.text.replace(out, "ç", "ç")
+    out = std.text.replace(out, "î", "î")
+    out = std.text.replace(out, "ï", "ï")
+    out = std.text.replace(out, "ô", "ô")
+    out = std.text.replace(out, "ö", "ö")
+    out = std.text.replace(out, "ù", "ù")
+    out = std.text.replace(out, "û", "û")
+    out = std.text.replace(out, "ü", "ü")
+    out = std.text.replace(out, "ñ", "ñ")
+    out
+}
+
+fn variants(p: str) -> Vec<str> {
+    let decomposed = decompose_common(p)
+    let curly = std.text.replace(p, "'", "’")
+    let decomposed_curly = std.text.replace(decomposed, "'", "’")
+    let list: Vec<str> = [
+        p.clone(),
+        replace_narrow_before_ampm(p),
+        decomposed,
+        curly,
+        decomposed_curly,
+    ]
+    list
+}
+
+fn forms(p: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let first = variants(p)
+    for item in first {
+        out.push(item.clone())
+    }
+    let plain = replace_unicode_spaces_with_plain(p)
+    let second = variants(plain)
+    for item in second {
+        out.push(item.clone())
+    }
+    out
+}
+
+pub fn read_candidates(file_path: str, cwd: str) -> Vec<Candidate> needs { std.sys.Env } {
+    let spellings: Vec<str> = []
+    if file_path.starts_with("file://") {
+        spellings.push(file_path.clone())
+        let decoded = expand_path(file_path)
+        let decoded_forms = forms(decoded)
+        for item in decoded_forms {
+            spellings.push("file://${item}")
+        }
+    } else {
+        spellings = forms(file_path)
+    }
+    let out: Vec<Candidate> = []
+    let spelling_index: u64 = 0
+    while spelling_index < spellings.len() {
+        let spelling = spellings[spelling_index].clone()
+        let absolute = resolve_to_cwd(spelling, cwd)
+        let duplicate = false
+        for c in out.clone() {
+            if c.absolute == absolute {
+                duplicate = true
+            }
+        }
+        if !duplicate {
+            out.push(Candidate { spelling: spelling, absolute: absolute })
+        }
+        spelling_index = spelling_index + 1
+    }
+    out
+}
+
+pub fn io_error_message(kind: std.sys.IoKind, op: str, path: str) -> str {
+    let code = match kind {
+        std.sys.IoKind.NotFound => "ENOENT",
+        std.sys.IoKind.Denied => "EACCES",
+        std.sys.IoKind.NotPermitted => "EPERM",
+        std.sys.IoKind.IsDir => "EISDIR",
+        std.sys.IoKind.NotDir => "ENOTDIR",
+        std.sys.IoKind.Exists => "EEXIST",
+        std.sys.IoKind.Other { code } => errno_code(code),
+        _ => "EIO",
+    }
+    let msg = match kind {
+        std.sys.IoKind.NotFound => "no such file or directory",
+        std.sys.IoKind.Denied => "permission denied",
+        std.sys.IoKind.NotPermitted => "operation not permitted",
+        std.sys.IoKind.IsDir => "illegal operation on a directory",
+        std.sys.IoKind.NotDir => "not a directory",
+        std.sys.IoKind.Exists => "file already exists",
+        _ => lowercase_ascii("${kind}"),
+    }
+    if path.len() == 0 {
+        return "${code}: ${msg}, ${op}".clone()
+    }
+    "${code}: ${msg}, ${op} '${path}'"
+}
+
+fn errno_code(code: i32) -> str {
+    if code == 2 {
+        return "ENOENT"
+    }
+    if code == 13 {
+        return "EACCES"
+    }
+    if code == 1 {
+        return "EPERM"
+    }
+    if code == 20 {
+        return "ENOTDIR"
+    }
+    if code == 21 {
+        return "EISDIR"
+    }
+    if code == 17 {
+        return "EEXIST"
+    }
+    "EIO"
+}
+
+fn lowercase_ascii(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out = "${out}${slice_one("abcdefghijklmnopqrstuvwxyz", byte_to_u64(b) - 65)}"
+        } else {
+            let step = utf8_len_at(b)
+            let end = i + step
+            if end > s.len() {
+                end = s.len()
+            }
+            out = "${out}${s[i..end].clone()}"
+            i = end
+            continue
+        }
+        i = i + 1
+    }
+    out
+}
+
+pub fn path_exists_access(path: str) -> bool needs { std.sys.Fs } {
+    let found = try {
+        let _st = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    found
+}
+
+pub fn access_readable(path: str) -> Option<str> needs { std.sys.Fs } {
+    let check = try {
+        let opened = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+        let _ = std.sys.Fs.close(move opened)?
+        Option<str>.None
+    } catch {
+        std.sys.IoError { kind, .. } => .Some(io_error_message(kind, "access", path)),
+    }
+    check
+}
+
+pub fn access_readwrite(path: str) -> Option<str> needs { std.sys.Fs } {
+    let check = try {
+        let opened = std.sys.Fs.open(path, std.sys.OpenHow.ReadWrite)?
+        let _ = std.sys.Fs.close(move opened)?
+        Option<str>.None
+    } catch {
+        std.sys.IoError { kind, .. } => .Some(io_error_message(kind, "access", path)),
+    }
+    check
+}
+
+// Returns status: 0 found, 1 not found, 2 failed; plus message for failures/absence.
+fn lstat_status(path: str) -> (u64, str) needs { std.sys.Fs } {
+    let result = try {
+        let _st = std.sys.Fs.lstat(path)?
+        (0, "")
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let msg = io_error_message(kind, "lstat", path)
+            if kind == std.sys.IoKind.NotFound {
+                (1, msg)
+            } else {
+                (2, msg)
+            }
+        },
+    }
+    result
+}
+
+pub fn lookup_local(candidates: Vec<Candidate>) -> Lookup needs { std.sys.Fs } {
+    if candidates.len() == 1 {
+        let c = candidates[0].clone()
+        return Lookup { kind: "unchecked", spelling: c.spelling, absolute: c.absolute, error: "" }
+    }
+    let absence = ""
+    let index: u64 = 0
+    while index < candidates.len() {
+        let c = candidates[index].clone()
+        let status = lstat_status(c.absolute)
+        if status.0 == 0 {
+            return Lookup { kind: "found", spelling: c.spelling.clone(), absolute: c.absolute.clone(), error: "" }
+        }
+        if status.0 == 2 {
+            return Lookup {
+                kind: "failed",
+                spelling: c.spelling.clone(),
+                absolute: c.absolute.clone(),
+                error: status.1.clone(),
+            }
+        }
+        if absence.len() == 0 {
+            absence = status.1.clone()
+        }
+        index = index + 1
+    }
+    let first = candidates[0].clone()
+    Lookup { kind: "missing", spelling: first.spelling, absolute: first.absolute, error: absence }
+}
+
+pub fn lookup_exists(candidates: Vec<Candidate>) -> Lookup needs { std.sys.Fs } {
+    let index: u64 = 0
+    while index < candidates.len() {
+        let c = candidates[index].clone()
+        if path_exists_access(c.absolute) {
+            return Lookup { kind: "found", spelling: c.spelling.clone(), absolute: c.absolute.clone(), error: "" }
+        }
+        index = index + 1
+    }
+    let first = candidates[0].clone()
+    Lookup { kind: "missing", spelling: first.spelling, absolute: first.absolute, error: "" }
+}
+
+pub fn find_file_check(candidates: Vec<Candidate>, need_write: bool) -> Lookup needs { std.sys.Fs } {
+    let found = lookup_local(candidates)
+    if found.kind == "failed" {
+        return found
+    }
+    if found.kind == "missing" {
+        return Lookup {
+            kind: "failed",
+            spelling: found.spelling,
+            absolute: found.absolute,
+            error: found.error,
+        }
+    }
+    let error = if need_write {
+        access_readwrite(found.absolute)
+    } else {
+        access_readable(found.absolute)
+    }
+    match error {
+        .Some(msg) => Lookup {
+            kind: "failed",
+            spelling: found.spelling,
+            absolute: found.absolute,
+            error: msg,
+        },
+        .None => Lookup { kind: "ok", spelling: found.spelling, absolute: found.absolute, error: "" },
+    }
+}

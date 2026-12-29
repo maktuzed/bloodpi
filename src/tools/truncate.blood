@@ -1,0 +1,353 @@
+namespace bloodpi.tools.truncate
+
+pub const DEFAULT_MAX_LINES: u64 = 2000
+pub const DEFAULT_MAX_BYTES: u64 = 50 * 1024
+pub const GREP_MAX_LINE_LENGTH: u64 = 500
+
+pub struct Truncation {
+    pub content: str,
+    pub truncated: bool,
+    pub truncated_by: Option<str>,
+    pub total_lines: u64,
+    pub total_bytes: u64,
+    pub output_lines: u64,
+    pub output_bytes: u64,
+    pub last_line_partial: bool,
+    pub first_line_exceeds_limit: bool,
+    pub max_lines: u64,
+    pub max_bytes: u64,
+}
+
+pub fn format_size(bytes: u64) -> str {
+    if bytes < 1024 {
+        return "${bytes}B"
+    }
+    if bytes < 1024 * 1024 {
+        let tenths = (bytes * 10 + 512) / 1024
+        let whole = tenths / 10
+        let frac = tenths % 10
+        return "${whole}.${frac}KB"
+    }
+    let tenths = (bytes * 10 + 524288) / (1024 * 1024)
+    let whole = tenths / 10
+    let frac = tenths % 10
+    "${whole}.${frac}MB"
+}
+
+pub fn split_all_lines(content: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    if content.len() == 0 {
+        lines.push("")
+        return lines
+    }
+    let start: u64 = 0
+    let i: u64 = 0
+    loop {
+        if i >= content.len() {
+            lines.push(content[start..content.len()].clone())
+            break
+        }
+        if content.byte(i) == 10 {
+            lines.push(content[start..i].clone())
+            start = i + 1
+        }
+        i = i + 1
+    }
+    lines
+}
+
+pub fn split_lines_counting(content: str) -> Vec<str> {
+    if content.len() == 0 {
+        return []
+    }
+    let lines = split_all_lines(content)
+    if content.byte(content.len() - 1) == 10 && lines.len() > 0 {
+        let _ = lines.try_pop()
+    }
+    lines
+}
+
+pub fn is_blank_line(line: str) -> bool {
+    trim_whitespace(line).len() == 0
+}
+
+pub fn trim_whitespace(s: str) -> str {
+    let start: u64 = 0
+    let end: u64 = s.len()
+    loop {
+        if start >= end {
+            break
+        }
+        let b = s.byte(start)
+        if b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13 {
+            start = start + 1
+        } else {
+            break
+        }
+    }
+    loop {
+        if end <= start {
+            break
+        }
+        let b = s.byte(end - 1)
+        if b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13 {
+            end = end - 1
+        } else {
+            break
+        }
+    }
+    s[start..end].clone()
+}
+
+pub fn truncate_string_to_bytes_from_end(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let start = s.len() - max_bytes
+    loop {
+        if start >= s.len() {
+            break
+        }
+        let b = s.byte(start)
+        if (b & 192) == 128 {
+            start = start + 1
+        } else {
+            break
+        }
+    }
+    s[start..s.len()].clone()
+}
+
+pub fn slice_head_chars(text: str, max_chars: u64) -> str {
+    let count: u64 = 0
+    let pos: u64 = 0
+    loop {
+        if pos >= text.len() || count >= max_chars {
+            break
+        }
+        let b = text.byte(pos)
+        if (b & 192) == 128 {
+            pos = pos + 1
+        } else {
+            pos = pos + 1
+            count = count + 1
+        }
+    }
+    text[0..pos].clone()
+}
+
+pub fn char_count(text: str) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if (b & 192) != 128 {
+            count = count + 1
+        }
+    }
+    count
+}
+
+pub fn truncate_line(line: str, max_chars: u64) -> (str, bool) {
+    if char_count(line) <= max_chars {
+        return (line.clone(), false)
+    }
+    let head = slice_head_chars(line, max_chars)
+    ("${head}... [truncated]", true)
+}
+
+pub fn truncate_head(content: str, max_lines: u64, max_bytes: u64) -> Truncation {
+    let total_bytes = content.len()
+    let lines = split_lines_counting(content)
+    let total_lines = lines.len()
+    if total_lines <= max_lines && total_bytes <= max_bytes {
+        return Truncation {
+            content: content.clone(),
+            truncated: false,
+            truncated_by: .None,
+            total_lines: total_lines,
+            total_bytes: total_bytes,
+            output_lines: total_lines,
+            output_bytes: total_bytes,
+            last_line_partial: false,
+            first_line_exceeds_limit: false,
+            max_lines: max_lines,
+            max_bytes: max_bytes,
+        }
+    }
+    let first_line_bytes = if lines.len() > 0 { lines[0].len() } else { 0 }
+    if first_line_bytes > max_bytes {
+        return Truncation {
+            content: "",
+            truncated: true,
+            truncated_by: .Some("bytes"),
+            total_lines: total_lines,
+            total_bytes: total_bytes,
+            output_lines: 0,
+            output_bytes: 0,
+            last_line_partial: false,
+            first_line_exceeds_limit: true,
+            max_lines: max_lines,
+            max_bytes: max_bytes,
+        }
+    }
+    let out_lines: Vec<str> = []
+    let used_bytes: u64 = 0
+    let truncated_by = "lines"
+    let i: u64 = 0
+    loop {
+        if i >= lines.len() || i >= max_lines {
+            break
+        }
+        let line = lines[i].clone()
+        let line_bytes = line.len() + if i > 0 { 1 } else { 0 }
+        if used_bytes + line_bytes > max_bytes {
+            truncated_by = "bytes"
+            break
+        }
+        out_lines.push(line)
+        used_bytes = used_bytes + line_bytes
+        i = i + 1
+    }
+    if out_lines.len() >= max_lines && used_bytes <= max_bytes {
+        truncated_by = "lines"
+    }
+    let output = join_lines(out_lines)
+    let out_count = split_lines_counting(output).len()
+    Truncation {
+        content: output.clone(),
+        truncated: true,
+        truncated_by: .Some(truncated_by),
+        total_lines: total_lines,
+        total_bytes: total_bytes,
+        output_lines: out_count,
+        output_bytes: output.len(),
+        last_line_partial: false,
+        first_line_exceeds_limit: false,
+        max_lines: max_lines,
+        max_bytes: max_bytes,
+    }
+}
+
+pub fn truncate_tail(content: str, max_lines: u64, max_bytes: u64) -> Truncation {
+    let total_bytes = content.len()
+    let lines = split_lines_counting(content)
+    let total_lines = lines.len()
+    if total_lines <= max_lines && total_bytes <= max_bytes {
+        return Truncation {
+            content: content.clone(),
+            truncated: false,
+            truncated_by: .None,
+            total_lines: total_lines,
+            total_bytes: total_bytes,
+            output_lines: total_lines,
+            output_bytes: total_bytes,
+            last_line_partial: false,
+            first_line_exceeds_limit: false,
+            max_lines: max_lines,
+            max_bytes: max_bytes,
+        }
+    }
+    let rev_lines: Vec<str> = []
+    let used_bytes: u64 = 0
+    let truncated_by = "lines"
+    let last_line_partial = false
+    let remaining_lines: u64 = lines.len()
+    loop {
+        if remaining_lines == 0 || rev_lines.len() >= max_lines {
+            break
+        }
+        let line_idx = remaining_lines - 1
+        let line = lines[line_idx].clone()
+        let line_bytes = line.len() + if rev_lines.len() > 0 { 1 } else { 0 }
+        if used_bytes + line_bytes > max_bytes {
+            truncated_by = "bytes"
+            let after_sep = if rev_lines.len() > 0 { 1 } else { 0 }
+            let remaining_bytes = if max_bytes > used_bytes + after_sep { max_bytes - used_bytes - after_sep } else { 0 }
+            let all_blank = true
+            for j in 0..rev_lines.len() {
+                if !is_blank_line(rev_lines[j].clone()) {
+                    all_blank = false
+                }
+            }
+            let take_partial = rev_lines.len() == 0 || (!is_blank_line(line) && all_blank && remaining_bytes > 0)
+            if take_partial {
+                let truncated_line = truncate_string_to_bytes_from_end(line, remaining_bytes)
+                rev_lines.push(truncated_line.clone())
+                used_bytes = used_bytes + line_bytes - line.len() + truncated_line.len()
+                last_line_partial = true
+            }
+            break
+        }
+        rev_lines.push(line)
+        used_bytes = used_bytes + line_bytes
+        remaining_lines = remaining_lines - 1
+    }
+    let out_lines: Vec<str> = []
+    let count = rev_lines.len()
+    let k: u64 = 0
+    while k < count {
+        out_lines.push(rev_lines[count - 1 - k].clone())
+        k = k + 1
+    }
+    let output = join_lines(out_lines)
+    let out_count = split_lines_counting(output).len()
+    Truncation {
+        content: output.clone(),
+        truncated: true,
+        truncated_by: .Some(truncated_by),
+        total_lines: total_lines,
+        total_bytes: total_bytes,
+        output_lines: out_count,
+        output_bytes: output.len(),
+        last_line_partial: last_line_partial,
+        first_line_exceeds_limit: false,
+        max_lines: max_lines,
+        max_bytes: max_bytes,
+    }
+}
+
+pub fn join_lines(lines: Vec<str>) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 {
+            out = "${out}\n"
+        }
+        out = "${out}${lines[i].clone()}"
+    }
+    out
+}
+
+pub fn to_value(t: Truncation) -> bloodpi.core.json.Value {
+    let o = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut o, "content", bloodpi.core.json.Value.String(t.content.clone()))
+    bloodpi.core.json.Object.push(mut o, "truncated", bloodpi.core.json.Value.Bool(t.truncated))
+    match t.truncated_by {
+        .Some(kind) => bloodpi.core.json.Object.push(mut o, "truncatedBy", bloodpi.core.json.Value.String(kind.clone())),
+        .None => (),
+    }
+    bloodpi.core.json.Object.push(mut o, "totalLines", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${t.total_lines}" }))
+    bloodpi.core.json.Object.push(mut o, "totalBytes", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${t.total_bytes}" }))
+    bloodpi.core.json.Object.push(mut o, "outputLines", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${t.output_lines}" }))
+    bloodpi.core.json.Object.push(mut o, "outputBytes", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${t.output_bytes}" }))
+    bloodpi.core.json.Object.push(mut o, "lastLinePartial", bloodpi.core.json.Value.Bool(t.last_line_partial))
+    bloodpi.core.json.Object.push(mut o, "firstLineExceedsLimit", bloodpi.core.json.Value.Bool(t.first_line_exceeds_limit))
+    bloodpi.core.json.Object.push(mut o, "maxLines", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${t.max_lines}" }))
+    bloodpi.core.json.Object.push(mut o, "maxBytes", bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${t.max_bytes}" }))
+    bloodpi.core.json.Value.Object(o.clone())
+}
+
+pub fn with_totals(t: Truncation, total_lines: u64, total_bytes: u64) -> Truncation {
+    Truncation {
+        content: t.content.clone(),
+        truncated: t.truncated,
+        truncated_by: t.truncated_by.clone(),
+        total_lines: total_lines,
+        total_bytes: total_bytes,
+        output_lines: t.output_lines,
+        output_bytes: t.output_bytes,
+        last_line_partial: t.last_line_partial,
+        first_line_exceeds_limit: t.first_line_exceeds_limit,
+        max_lines: t.max_lines,
+        max_bytes: t.max_bytes,
+    }
+}

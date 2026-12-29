@@ -1,0 +1,49 @@
+namespace bloodpi.tools.registry
+
+pub fn tool_names() -> Vec<str> {
+    let names: Vec<str> = [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "grep",
+        "find",
+        "ls",
+    ]
+    names
+}
+
+pub fn execute(tool: str, input: bloodpi.core.json.Value, cwd: str) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if tool == "read" {
+        return bloodpi.tools.read.execute(input, cwd)
+    }
+    if tool == "bash" {
+        return bloodpi.tools.bash.execute(input, cwd)
+    }
+    if tool == "edit" {
+        return bloodpi.tools.edit.execute(input, cwd)
+    }
+    if tool == "write" {
+        return bloodpi.tools.write.execute(input, cwd)
+    }
+    if tool == "grep" {
+        return bloodpi.tools.grep.execute(input, cwd)
+    }
+    if tool == "find" {
+        return bloodpi.tools.find.execute(input, cwd)
+    }
+    if tool == "ls" {
+        return bloodpi.tools.ls.execute(input, cwd)
+    }
+    bloodpi.tools.types.error("Tool ${tool} not found".clone())
+}
+
+pub fn execute_control(tool: str, input: bloodpi.core.json.Value, cwd: str, abort_ms: Option<u64>) -> bloodpi.tools.types.ToolResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if tool == "bash" {
+        match abort_ms {
+            .Some(ms) => return bloodpi.tools.bash.execute_abort_after(input, cwd, ms),
+            .None => return bloodpi.tools.bash.execute(input, cwd),
+        }
+    }
+    execute(tool, input, cwd)
+}

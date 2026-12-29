@@ -1,0 +1,906 @@
+{
+  "cases": [
+    {
+      "input": {
+        "command": "true"
+      },
+      "name": "bash_no_output",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "printf 'out-line\\n'; printf 'err-line\\n' >&2; exit 7"
+      },
+      "name": "bash_combined_exit",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "pwd; printf '|%s' \"$BLOODPI_TOOLS_ENV\""
+      },
+      "name": "bash_cwd_env",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "i=1; while [ $i -le 2100 ]; do printf 'line-%04d\\n' \"$i\"; i=$((i+1)); done"
+      },
+      "name": "bash_lines_truncate",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "printf 'a%.0s' {1..52000}"
+      },
+      "name": "bash_bytes_partial",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "for ((i=0;i<100;i++)); do printf '%0600d\\n' $i; done"
+      },
+      "name": "bash_bytes_many_lines",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "true",
+        "timeout": 0
+      },
+      "name": "bash_invalid_timeout_zero",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "true",
+        "timeout": 2147484
+      },
+      "name": "bash_invalid_timeout_max",
+      "tool": "bash"
+    },
+    {
+      "cwd": "missing-dir",
+      "input": {
+        "command": "pwd"
+      },
+      "name": "bash_missing_cwd",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "printf 'partial\\n'; sleep 5",
+        "timeout": 0.2
+      },
+      "name": "bash_timeout_partial",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "(sleep 0.4; printf orphan > orphan.txt) & sleep 5",
+        "timeout": 0.15
+      },
+      "name": "bash_timeout_orphan",
+      "tool": "bash",
+      "wait_after_ms": 600
+    },
+    {
+      "abort_after_ms": 150,
+      "input": {
+        "command": "printf 'partial'; sleep 5"
+      },
+      "name": "bash_abort",
+      "tool": "bash",
+      "wait_after_ms": 300
+    },
+    {
+      "input": {
+        "command": "kill -TERM $$"
+      },
+      "name": "bash_signal",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "cat; printf done"
+      },
+      "name": "bash_stdin_closed",
+      "tool": "bash"
+    },
+    {
+      "input": {
+        "command": "definitely-not-a-command-xyz"
+      },
+      "name": "bash_unknown_command",
+      "tool": "bash"
+    },
+    {
+      "files": {
+        "basic.txt": "alpha\nbeta\ngamma\n"
+      },
+      "input": {
+        "path": "basic.txt"
+      },
+      "name": "read_basic",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "basic.txt": "one\ntwo\nthree\nfour\nfive\nsix"
+      },
+      "input": {
+        "limit": 2,
+        "offset": 2,
+        "path": "basic.txt"
+      },
+      "name": "read_offset_limit",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "basic.txt": "one\ntwo\nthree\nfour\nfive\nsix"
+      },
+      "input": {
+        "offset": 5,
+        "path": "basic.txt"
+      },
+      "name": "read_offset_to_end",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "basic.txt": "one\ntwo\nthree\n"
+      },
+      "input": {
+        "offset": 0,
+        "path": "basic.txt"
+      },
+      "name": "read_offset_zero",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "basic.txt": "one\ntwo\nthree"
+      },
+      "input": {
+        "limit": 0,
+        "path": "basic.txt"
+      },
+      "name": "read_limit_zero",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "basic.txt": "one\ntwo\nthree\nfour\nfive\nsix"
+      },
+      "input": {
+        "offset": 99,
+        "path": "basic.txt"
+      },
+      "name": "read_offset_beyond",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "large.txt": {
+          "count": 2100,
+          "repeat": "same-line\n"
+        }
+      },
+      "input": {
+        "path": "large.txt"
+      },
+      "name": "read_large_lines",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "large-bytes.txt": {
+          "count": 600,
+          "repeat": "0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij\n"
+        }
+      },
+      "input": {
+        "path": "large-bytes.txt"
+      },
+      "name": "read_large_bytes",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "huge.txt": {
+          "count": 52000,
+          "repeat": "x"
+        }
+      },
+      "input": {
+        "path": "huge.txt"
+      },
+      "name": "read_first_line_huge",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "bom.txt": {
+          "b64": "77u/bGluZTENCmxpbmUyDQo="
+        }
+      },
+      "input": {
+        "path": "bom.txt"
+      },
+      "name": "read_bom_crlf",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "invalid.bin": {
+          "b64": "b2v//mVuZAo="
+        }
+      },
+      "input": {
+        "path": "invalid.bin"
+      },
+      "name": "read_invalid_utf8",
+      "tool": "read"
+    },
+    {
+      "input": {
+        "path": "missing.txt"
+      },
+      "name": "read_missing",
+      "tool": "read"
+    },
+    {
+      "dirs": [
+        "adir"
+      ],
+      "input": {
+        "path": "adir"
+      },
+      "name": "read_directory",
+      "tool": "read"
+    },
+    {
+      "chmod": {
+        "secret.txt": 0
+      },
+      "files": {
+        "secret.txt": "secret\n"
+      },
+      "input": {
+        "path": "secret.txt"
+      },
+      "name": "read_unreadable",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "../outside.txt": "outside-value\n"
+      },
+      "input": {
+        "path": "../outside.txt"
+      },
+      "name": "read_outside",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "images/pic.png": {
+          "b64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP4z8DwHwyBNBAw/AcAR8oI+FuapL4AAAAASUVORK5CYII="
+        }
+      },
+      "input": {
+        "path": "./images/pic.png"
+      },
+      "name": "read_image_png",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "images/pic.gif": {
+          "b64": "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+        }
+      },
+      "input": {
+        "path": "images/pic.gif"
+      },
+      "name": "read_image_gif",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "images/pic.jpg": {
+          "b64": "/9j/4AAQSkZJRgABAgAAZABkAAD/7AARRHVja3kAAQAEAAAAMAAA/+4ADkFkb2JlAGTAAAAAAf/bAIQACQYGBgcGCQcHCQ0IBwgNDwsJCQsPEQ4ODw4OERENDg4ODg0RERQUFhQUERoaHBwaGiYmJiYmKysrKysrKysrKwEJCAgJCgkMCgoMDwwODA8TDg4ODhMVDg4PDg4VGhMRERERExoXGhYWFhoXHR0aGh0dJCQjJCQrKysrKysrKysr/8AAEQgAjACMAwEiAAIRAQMRAf/EAF4AAQEBAAAAAAAAAAAAAAAAAAABBwEBAQAAAAAAAAAAAAAAAAAAAAIQAAEDAwIHAQEAAAAAAAAAAADwAREhYaExkUFRcYGxwdHh8REBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AyGFEjHaBS2fDDs2zkhKmBKktb7km+ZwwCnXPkLVmCTMItj6AXFxRS465/BTnkAJvkLkJe+7AKKoi2AtRS2zuAWsCb5GOlBN8gKfmuGHZ8MFqIth3ALmFoFwbwKWyAlTAp17uKqBvgBD8sM4fTjhvAhkzhaRkBMKBrfs7jGPIpzy7gFrAqnC0C0gB0EWwBDW2cBVQwm+QtPpa3wBO3sVvszCnLAhkzgL5/RLf13cLQd8/AGlu0Cb5HTx9KuAEieGJEdcehS3eRTp2ATdt3CpIm+QtZwAhROXFeb7swp/ahaM3kBE/jSIUBc/AWrgBN8uNFAl+b7sAXFxFn2YLUU5Ns7gFX8C4ib+hN8gFWXwK3bZglxEJm+gKdciLPsFV/TClsgJUwKJ5FVA7tvIFrfZhVfGJDcsCKaYgAqv6YRbE+RWOWBtu7+AL3yRalXLyKqAIIfk+zARbDgFyEsncYwJvlgFRW+GEWntIi2P0BooyFxcNr8Ep3+ANLbMO+QyhvbiqdgC0kVvgUUiLYgBS2QtPbiVI1/sgOmG9uO+Y8DW+7jS2zAOnj6O2BndwuIAUtkdRN8gFoK3wwXMQyZwHVbClsuNLd4E3yAUR6FVDBR+BafQGt93LVMxJTv8ABts4CVLhcfYWsCb5kC9/BHdU8CLYFY5bMAd+eX9MGthhpbA1vu4B7+RKkaW2Yq4AQtVBBFsAJU/AuIXBhN8gGWnstefhiZyWvLAEnbYS1uzSFP6Jvn4Baxx70JKkQojLib5AVTey1jjgkKJGO0AKWyOm7N7cSpgSpAdPH0Tfd/gp1z5C1ZgKqN9J2wFxcUUuAFLZAm+QC0Fb4YUVRFsAOvj4KW2dwtYE3yAWk/wS/PLMKfmuGHZ8MAXF/Ja32Yi5haAKWz4Ydm2cSpgU693Atb7km+Zwwh+WGcPpxw3gAkzCLY+iYUDW/Z3Adc/gpzyFrAqnALkJe+7DoItgAtRS2zuKqGE3yAx0oJvkdvYrfZmALURbDuL5/RLf13cAuDeBS2RpbtAm+QFVA3wR+3fUtFHoBDJnC0jIXH0HWsgMY8inPLuOkd9chp4z20ALQLSA8cI9jYAIa2zjzjBd8gRafS1vgiUho/kAKcsCGTOGWvoOpkAtB3z8Hm8x2Ff5ADp4+lXAlIvcmwH/2Q=="
+        }
+      },
+      "input": {
+        "path": "images/pic.jpg"
+      },
+      "name": "read_image_jpeg",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "images/pic.webp": {
+          "b64": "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"
+        }
+      },
+      "input": {
+        "path": "images/pic.webp"
+      },
+      "name": "read_image_webp",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "images/pic.bmp": {
+          "b64": "Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAATCwAAEwsAAAAAAAAAAAAAMJDwAA=="
+        }
+      },
+      "input": {
+        "path": "images/pic.bmp"
+      },
+      "name": "read_image_bmp",
+      "normalize_image_data": true,
+      "tool": "read"
+    },
+    {
+      "files": {
+        "space AM.txt": "narrow-space-value\n"
+      },
+      "input": {
+        "path": "space AM.txt"
+      },
+      "name": "read_narrow_space",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "Capture d’écran.txt": "curly-value\n"
+      },
+      "input": {
+        "path": "Capture d'écran.txt"
+      },
+      "name": "read_curly_quote",
+      "tool": "read"
+    },
+    {
+      "files": {
+        "edit.txt": "alpha\nbeta\ngamma\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "BETA\nbeta2",
+            "oldText": "beta"
+          }
+        ],
+        "path": "edit.txt"
+      },
+      "name": "edit_single",
+      "tool": "edit"
+    },
+    {
+      "files": {
+        "edit.txt": "alpha\nbeta\ngamma\ndelta\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "ALPHA",
+            "oldText": "alpha"
+          },
+          {
+            "newText": "GAMMA",
+            "oldText": "gamma"
+          }
+        ],
+        "path": "edit.txt"
+      },
+      "name": "edit_multiple",
+      "tool": "edit"
+    },
+    {
+      "files": {
+        "edit.txt": "alpha\nbeta\ngamma\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "alpha",
+            "oldText": "alpha"
+          }
+        ],
+        "path": "edit.txt"
+      },
+      "name": "edit_no_change",
+      "tool": "edit"
+    },
+    {
+      "files": {
+        "edit.txt": "alpha\nbeta\ngamma\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "ZETA",
+            "oldText": "zeta"
+          }
+        ],
+        "path": "edit.txt"
+      },
+      "name": "edit_not_found",
+      "tool": "edit"
+    },
+    {
+      "files": {
+        "edit.txt": "alpha\nalpha\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "A",
+            "oldText": "alpha"
+          }
+        ],
+        "path": "edit.txt"
+      },
+      "name": "edit_duplicate",
+      "tool": "edit"
+    },
+    {
+      "files": {
+        "edit.txt": "alpha\nbeta\ngamma\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "X",
+            "oldText": ""
+          }
+        ],
+        "path": "edit.txt"
+      },
+      "name": "edit_empty_old",
+      "tool": "edit"
+    },
+    {
+      "files": {
+        "edit.txt": "alpha\nbeta\ngamma\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "A",
+            "oldText": "alpha\nbeta"
+          },
+          {
+            "newText": "B",
+            "oldText": "beta\ngamma"
+          }
+        ],
+        "path": "edit.txt"
+      },
+      "name": "edit_overlap",
+      "tool": "edit"
+    },
+    {
+      "chmod": {
+        "ro.txt": 292
+      },
+      "files": {
+        "ro.txt": "old\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "new",
+            "oldText": "old"
+          }
+        ],
+        "path": "ro.txt"
+      },
+      "name": "edit_readonly",
+      "tool": "edit"
+    },
+    {
+      "input": {
+        "edits": [
+          {
+            "newText": "b",
+            "oldText": "a"
+          }
+        ],
+        "path": "nope.txt"
+      },
+      "name": "edit_missing",
+      "tool": "edit"
+    },
+    {
+      "files": {
+        "crlf.txt": {
+          "b64": "77u/YWxwaGENCmJldGENCmdhbW1hDQpkZWx0YQ0K"
+        }
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "BETA\nGAMMA",
+            "oldText": "beta\ngamma"
+          }
+        ],
+        "path": "crlf.txt"
+      },
+      "name": "edit_bom_crlf",
+      "tool": "edit"
+    },
+    {
+      "files": {
+        "fuzzy.txt": "alpha   \nbeta\n"
+      },
+      "input": {
+        "edits": [
+          {
+            "newText": "ALPHA\nbeta",
+            "oldText": "alpha\nbeta"
+          }
+        ],
+        "path": "fuzzy.txt"
+      },
+      "name": "edit_fuzzy_whitespace",
+      "tool": "edit"
+    },
+    {
+      "input": {
+        "content": "written value\nsecond\n",
+        "path": "new/nested/file.txt"
+      },
+      "name": "write_new_nested",
+      "tool": "write"
+    },
+    {
+      "files": {
+        "exist.txt": "old content"
+      },
+      "input": {
+        "content": "new content",
+        "path": "exist.txt"
+      },
+      "name": "write_overwrite",
+      "tool": "write"
+    },
+    {
+      "chmod": {
+        "ro.txt": 292
+      },
+      "files": {
+        "ro.txt": "old\n"
+      },
+      "input": {
+        "content": "changed",
+        "path": "ro.txt"
+      },
+      "name": "write_readonly",
+      "tool": "write"
+    },
+    {
+      "chmod": {
+        "rodir": 365
+      },
+      "dirs": [
+        "rodir"
+      ],
+      "files": {
+        "rodir/keep.txt": "keep\n"
+      },
+      "input": {
+        "content": "blocked",
+        "path": "rodir/new.txt"
+      },
+      "name": "write_readonly_parent",
+      "tool": "write"
+    },
+    {
+      "dirs": [
+        "adir"
+      ],
+      "input": {
+        "content": "x",
+        "path": "adir"
+      },
+      "name": "write_directory_target",
+      "tool": "write"
+    },
+    {
+      "input": {
+        "content": "",
+        "path": "empty.txt"
+      },
+      "name": "write_empty",
+      "tool": "write"
+    },
+    {
+      "input": {
+        "content": "héllo 世界\n",
+        "path": "unicode-ß.txt"
+      },
+      "name": "write_unicode",
+      "tool": "write"
+    },
+    {
+      "files": {
+        ".gitignore": "ignored/\n",
+        ".hidden": "needle hidden\n",
+        "a.txt": "alpha needle one\nsecond line\n",
+        "ignored/ignored.txt": "needle ignored\n",
+        "src/b.txt": "beta\nneedle in src b\n",
+        "src/nested/c.txt": "gamma Needle upper\nneedle in nested c\n",
+        "src/plain.md": "needle markdown\n"
+      },
+      "input": {
+        "pattern": "needle"
+      },
+      "name": "grep_basic",
+      "tool": "grep"
+    },
+    {
+      "files": {
+        ".gitignore": "ignored/\n",
+        "other.txt": "alpha.beta outside glob\n",
+        "src/a.txt": "before\nALPHA.BETA hit one\nafter\nmiddle\nalpha.beta hit two\nafter2\n",
+        "src/sub/b.txt": "x\nalphaXbeta not literal\nalpha.beta hit three\n"
+      },
+      "input": {
+        "context": 1,
+        "glob": "src/**/*.txt",
+        "ignoreCase": true,
+        "limit": 2,
+        "literal": true,
+        "pattern": "alpha.beta"
+      },
+      "name": "grep_glob_case_context_limit",
+      "tool": "grep"
+    },
+    {
+      "files": {
+        "long.txt": "prefix zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz needle suffix\n"
+      },
+      "input": {
+        "pattern": "needle"
+      },
+      "name": "grep_line_truncate",
+      "tool": "grep"
+    },
+    {
+      "files": {
+        "a.txt": "nothing here\n"
+      },
+      "input": {
+        "pattern": "does-not-occur"
+      },
+      "name": "grep_no_matches",
+      "tool": "grep"
+    },
+    {
+      "files": {
+        "a.txt": "x\n"
+      },
+      "input": {
+        "path": "missing-dir",
+        "pattern": "x"
+      },
+      "name": "grep_missing_path",
+      "tool": "grep"
+    },
+    {
+      "files": {
+        "src/a.txt": "first needle line\nsecond\n"
+      },
+      "input": {
+        "path": "src/a.txt",
+        "pattern": "needle"
+      },
+      "name": "grep_file_path",
+      "tool": "grep"
+    },
+    {
+      "files": {
+        "a.txt": "hit one\nhit two\nhit three\n"
+      },
+      "input": {
+        "limit": 1,
+        "pattern": "hit"
+      },
+      "name": "grep_limit_reached",
+      "tool": "grep"
+    },
+    {
+      "files": {
+        "a.txt": "x\n"
+      },
+      "input": {
+        "pattern": "["
+      },
+      "name": "grep_bad_regex",
+      "tool": "grep"
+    },
+    {
+      "files": {
+        ".gitignore": "ignored/\n",
+        ".hidden.md": "hidden\n",
+        "a.txt": "a\n",
+        "docs/readme.md": "# doc\n",
+        "ignored/ignored.txt": "no\n",
+        "src/b.txt": "b\n",
+        "src/nested/c.txt": "c\n"
+      },
+      "input": {
+        "pattern": "*.txt"
+      },
+      "name": "find_basic",
+      "tool": "find"
+    },
+    {
+      "files": {
+        ".gitignore": "ignored/\n",
+        ".hidden.md": "hidden\n",
+        "a.txt": "a\n",
+        "docs/readme.md": "# doc\n",
+        "ignored/ignored.txt": "no\n",
+        "src/b.txt": "b\n",
+        "src/nested/c.txt": "c\n"
+      },
+      "input": {
+        "pattern": "src/**/*.txt"
+      },
+      "name": "find_path_pattern",
+      "tool": "find"
+    },
+    {
+      "files": {
+        ".gitignore": "ignored/\n",
+        ".hidden.md": "hidden\n",
+        "a.txt": "a\n",
+        "docs/readme.md": "# doc\n",
+        "ignored/ignored.txt": "no\n",
+        "src/b.txt": "b\n",
+        "src/nested/c.txt": "c\n"
+      },
+      "input": {
+        "pattern": "*.md"
+      },
+      "name": "find_markdown_hidden",
+      "tool": "find"
+    },
+    {
+      "files": {
+        ".gitignore": "ignored/\n",
+        ".hidden.md": "hidden\n",
+        "a.txt": "a\n",
+        "docs/readme.md": "# doc\n",
+        "ignored/ignored.txt": "no\n",
+        "src/b.txt": "b\n",
+        "src/nested/c.txt": "c\n"
+      },
+      "input": {
+        "limit": 2,
+        "pattern": "*.txt"
+      },
+      "name": "find_limit",
+      "tool": "find"
+    },
+    {
+      "files": {
+        ".gitignore": "ignored/\n",
+        ".hidden.md": "hidden\n",
+        "a.txt": "a\n",
+        "docs/readme.md": "# doc\n",
+        "ignored/ignored.txt": "no\n",
+        "src/b.txt": "b\n",
+        "src/nested/c.txt": "c\n"
+      },
+      "input": {
+        "pattern": "*.nope"
+      },
+      "name": "find_no_matches",
+      "tool": "find"
+    },
+    {
+      "files": {
+        ".gitignore": "ignored/\n",
+        ".hidden.md": "hidden\n",
+        "a.txt": "a\n",
+        "docs/readme.md": "# doc\n",
+        "ignored/ignored.txt": "no\n",
+        "src/b.txt": "b\n",
+        "src/nested/c.txt": "c\n"
+      },
+      "input": {
+        "path": "missing-dir",
+        "pattern": "*.txt"
+      },
+      "name": "find_missing_path",
+      "tool": "find"
+    },
+    {
+      "files": {
+        ".hidden": "h\n",
+        "B.txt": "b\n",
+        "a.txt": "a\n",
+        "nested/sub.txt": "s\n",
+        "zdir/inner.txt": "i\n"
+      },
+      "input": {},
+      "name": "ls_basic",
+      "symlinks": {
+        "linkdir": "nested"
+      },
+      "tool": "ls"
+    },
+    {
+      "files": {
+        ".hidden": "h\n",
+        "B.txt": "b\n",
+        "a.txt": "a\n",
+        "nested/sub.txt": "s\n",
+        "zdir/inner.txt": "i\n"
+      },
+      "input": {
+        "limit": 2
+      },
+      "name": "ls_limit",
+      "tool": "ls"
+    },
+    {
+      "dirs": [
+        "empty"
+      ],
+      "input": {
+        "path": "empty"
+      },
+      "name": "ls_empty",
+      "tool": "ls"
+    },
+    {
+      "files": {
+        ".hidden": "h\n",
+        "B.txt": "b\n",
+        "a.txt": "a\n",
+        "nested/sub.txt": "s\n",
+        "zdir/inner.txt": "i\n"
+      },
+      "input": {
+        "path": "a.txt"
+      },
+      "name": "ls_file",
+      "tool": "ls"
+    },
+    {
+      "files": {
+        ".hidden": "h\n",
+        "B.txt": "b\n",
+        "a.txt": "a\n",
+        "nested/sub.txt": "s\n",
+        "zdir/inner.txt": "i\n"
+      },
+      "input": {
+        "path": "missing-dir"
+      },
+      "name": "ls_missing",
+      "tool": "ls"
+    },
+    {
+      "files": {
+        ".hidden": "h\n",
+        "B.txt": "b\n",
+        "a.txt": "a\n",
+        "nested/sub.txt": "s\n",
+        "zdir/inner.txt": "i\n"
+      },
+      "input": {
+        "path": "nested"
+      },
+      "name": "ls_path_arg",
+      "tool": "ls"
+    }
+  ]
+}

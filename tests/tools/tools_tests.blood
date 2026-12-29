@@ -1,0 +1,343 @@
+namespace bloodpi.tests.tools.tools_tests
+
+// Task 14 built-in tool tests: real filesystem/process execution, truncation,
+// image reads, edit/write failure safety, grep/find/ls parity and the case
+// matrix runner driven by the tools gate.
+
+priv struct TestError {
+    message: str,
+}
+
+priv fn json_u64_field(value: bloodpi.core.json.Value, key: str) -> Option<u64> {
+    match bloodpi.tools.types.get_number_text(value, key) {
+        .Some(raw) => try {
+            Option<u64>.Some(std.text.parse_u64(raw)?)
+        } catch {
+            std.Malformed { .. } => Option<u64>.None,
+            std.Overflow { .. } => Option<u64>.None,
+        },
+        .None => Option<u64>.None,
+    }
+}
+
+priv fn format_mode_octal(mode: u64) -> str {
+    let m = mode % 512
+    let d1 = m / 64
+    let r1 = m % 64
+    let d2 = r1 / 8
+    let d3 = r1 % 8
+    "${d1}${d2}${d3}"
+}
+
+priv fn artifact_metadata(path: str) -> bloodpi.core.json.Value needs { std.sys.Fs } {
+    let obj = bloodpi.core.json.Object.new()
+    let info = try {
+        let st = std.sys.Fs.lstat(path)?
+        let data = std.sys.Fs.read(path)?
+        let digest = std.crypto.sha256(data)
+        Option<(u64, u64, str)>.Some((st.len, st.mode.to_u64(), std.enc.hex_str(digest)))
+    } catch {
+        std.sys.IoError { .. } => Option<(u64, u64, str)>.None,
+    }
+    match info {
+        .Some(meta) => {
+            bloodpi.core.json.Object.push(mut obj, "exists", bloodpi.core.json.Value.Bool(true))
+            bloodpi.core.json.Object.push(mut obj, "mode", bloodpi.core.json.Value.String(format_mode_octal(meta.1)))
+            bloodpi.core.json.Object.push(mut obj, "size", bloodpi.tools.types.jnum_u64(meta.0))
+            bloodpi.core.json.Object.push(mut obj, "sha256", bloodpi.core.json.Value.String(meta.2.clone()))
+        },
+        .None => {
+            bloodpi.core.json.Object.push(mut obj, "exists", bloodpi.core.json.Value.Bool(false))
+        },
+    }
+    bloodpi.core.json.Value.Object(obj.clone())
+}
+
+priv fn result_artifact_path(value: bloodpi.core.json.Value) -> Option<str> {
+    let from_details = match bloodpi.core.json.Value.get(value, "details") {
+        .Some(details) => match bloodpi.core.json.Value.get(details, "fullOutputPath") {
+            .Some(found) => match found.as_str() {
+                .Some(s) => Option<str>.Some(s.clone()),
+                .None => Option<str>.None,
+            },
+            .None => Option<str>.None,
+        },
+        .None => Option<str>.None,
+    }
+    match from_details {
+        .Some(p) => Option<str>.Some(p),
+        .None => match bloodpi.core.json.Value.get(value, "structuredContent") {
+            .Some(sc) => match bloodpi.core.json.Value.get(sc, "full_output_path") {
+                .Some(found) => match found.as_str() {
+                    .Some(s) => Option<str>.Some(s.clone()),
+                    .None => Option<str>.None,
+                },
+                .None => Option<str>.None,
+            },
+            .None => Option<str>.None,
+        },
+    }
+}
+
+priv fn run_matrix(req_path: str, out_path: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { TestError } {
+    let request_text = try {
+        std.sys.Fs.read_text(req_path)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail TestError { message: "read request: ${std.sys.IoKind.message(kind)}" },
+        std.Malformed { .. } => fail TestError { message: "read request: malformed" },
+    }
+    let parsed = try {
+        bloodpi.core.json.parse(request_text)?
+    } catch {
+        bloodpi.core.json.Error { .. } => fail TestError { message: "invalid request JSON" },
+    }
+    let cases_opt = bloodpi.tools.types.get_array(parsed, "cases")
+    let request_cases = match cases_opt {
+        .Some(items) => items,
+        .None => fail TestError { message: "request missing cases" },
+    }
+    let records: Vec<bloodpi.core.json.Value> = []
+    for item in request_cases {
+        let name = match bloodpi.tools.types.get_str(item, "name") {
+            .Some(v) => v.clone(),
+            .None => "",
+        }
+        let tool = match bloodpi.tools.types.get_str(item, "tool") {
+            .Some(v) => v.clone(),
+            .None => "",
+        }
+        let cwd = match bloodpi.tools.types.get_str(item, "cwd") {
+            .Some(v) => v.clone(),
+            .None => "",
+        }
+        let input = match bloodpi.core.json.Value.get(item, "input") {
+            .Some(v) => v.clone(),
+            .None => bloodpi.core.json.Value.Null,
+        }
+        let abort_ms = json_u64_field(item, "abort_after_ms")
+        let wait_ms = match json_u64_field(item, "wait_after_ms") {
+            .Some(v) => v,
+            .None => 0,
+        }
+        let result = bloodpi.tools.registry.execute_control(tool, input, cwd, abort_ms)
+        let result_value = bloodpi.tools.types.result_to_value(result)
+        let record = bloodpi.core.json.Object.new()
+        bloodpi.core.json.Object.push(mut record, "name", bloodpi.core.json.Value.String(name.clone()))
+        match result_artifact_path(result_value) {
+            .Some(artifact_path) => {
+                bloodpi.core.json.Object.push(mut record, "artifact", artifact_metadata(artifact_path))
+            },
+            .None => (),
+        }
+        bloodpi.core.json.Object.push(mut record, "result", result_value)
+        records.push(bloodpi.core.json.Value.Object(record))
+        if wait_ms > 0 {
+            std.time.sleep(std.time.Duration { ns: (wait_ms * 1_000_000).to_i64() })
+        }
+    }
+    let root = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut root, "cases", bloodpi.core.json.Value.Array(records.clone()))
+    let text = bloodpi.core.json.stringify(bloodpi.core.json.Value.Object(root))
+    let wrote = try {
+        std.sys.Fs.write(out_path, std.bytes.of_str(text))?
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => fail TestError { message: "write output: ${std.sys.IoKind.message(kind)}" },
+    }
+    let _ = wrote
+}
+
+test "tools matrix runner" {
+    provide { std.sys.Host } {
+        assert bloodpi.tools.registry.tool_names().len() == 7
+        let req = std.sys.Env.var("BLOODPI_TOOLS_REQUEST")
+        match req {
+            .Some(req_path) => {
+                let out_path = match std.sys.Env.var("BLOODPI_TOOLS_OUTPUT") {
+                    .Some(v) => v.clone(),
+                    .None => "/tmp/bloodpi-tools-actual.json",
+                }
+                run_matrix(req_path, out_path)?
+            },
+            .None => (),
+        }
+    }
+}
+
+test "tools truncation constants and pure helpers" {
+    assert bloodpi.tools.truncate.DEFAULT_MAX_LINES == 2000
+    assert bloodpi.tools.truncate.DEFAULT_MAX_BYTES == 51200
+    assert bloodpi.tools.truncate.GREP_MAX_LINE_LENGTH == 500
+    assert bloodpi.tools.truncate.format_size(51200) == "50.0KB"
+    assert bloodpi.tools.truncate.format_size(1024) == "1.0KB"
+    let line = "abcdefghij"
+    let truncated = bloodpi.tools.truncate.truncate_line(line, 5)
+    assert truncated.0 == "abcde... [truncated]"
+    assert truncated.1
+    let head = bloodpi.tools.truncate.truncate_head("a\nb\nc\nd\n", 2, 51200)
+    assert head.truncated
+    assert head.output_lines == 2
+    assert head.content == "a\nb"
+    let tail = bloodpi.tools.truncate.truncate_tail("a\nb\nc\nd\n", 2, 51200)
+    assert tail.truncated
+    assert tail.content == "c\nd"
+    assert bloodpi.tools.diff.compute("alpha\nbeta\n", "alpha\nBETA\n", "f.txt").first_changed == 2
+}
+
+priv fn unit_workspace(suffix: str) -> str needs { std.sys.Env } {
+    let base = match std.sys.Env.var("TMPDIR") {
+        .Some(v) => v.clone(),
+        .None => "/tmp",
+    }
+    "${base}/bloodpi-tools-unit-${suffix}"
+}
+
+priv fn reset_workspace(path: str) -> () needs { std.sys.Fs } fails { TestError } {
+    let exists = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if exists {
+        try {
+            std.sys.Fs.remove_tree(path)?
+        } catch {
+            std.sys.IoError { kind, .. } => fail TestError { message: "remove workspace: ${std.sys.IoKind.message(kind)}" },
+        }
+    }
+    try {
+        std.sys.Fs.make_dir_all(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail TestError { message: "mkdir workspace: ${std.sys.IoKind.message(kind)}" },
+    }
+}
+
+priv fn parse_input(text: str) -> bloodpi.core.json.Value fails { TestError } {
+    try {
+        bloodpi.core.json.parse(text)?
+    } catch {
+        bloodpi.core.json.Error { .. } => fail TestError { message: "invalid test input JSON" },
+    }
+}
+
+priv fn result_text(result: bloodpi.tools.types.ToolResult) -> str {
+    match result.content[0] {
+        bloodpi.core.json.Value.Object(obj) => match bloodpi.core.json.Object.get(obj, "text") {
+            .Some(v) => match v.as_str() {
+                .Some(s) => s.clone(),
+                .None => "",
+            },
+            .None => "",
+        },
+        _ => "",
+    }
+}
+
+test "tools read write edit ls real workspace" {
+    provide { std.sys.Host } {
+        let ws = unit_workspace("files")
+        reset_workspace(ws)?
+        let write_result = bloodpi.tools.registry.execute(
+            "write",
+            parse_input("{\"path\":\"nested/a.txt\",\"content\":\"alpha\\nbeta\\ngamma\\n\"}")?,
+            ws,
+        )
+        assert !write_result.is_error
+        assert result_text(write_result) == "Successfully wrote to nested/a.txt"
+        let read_result = bloodpi.tools.registry.execute(
+            "read",
+            parse_input("{\"path\":\"nested/a.txt\",\"offset\":2,\"limit\":1}")?,
+            ws,
+        )
+        assert !read_result.is_error
+        assert result_text(read_result) == "beta\n\n[2 more lines in file. Use offset=3 to continue.]"
+        let edit_result = bloodpi.tools.registry.execute(
+            "edit",
+            parse_input("{\"path\":\"nested/a.txt\",\"oldText\":\"beta\",\"newText\":\"BETA\"}")?,
+            ws,
+        )
+        assert !edit_result.is_error
+        assert result_text(edit_result) == "Successfully replaced 1 block(s) in nested/a.txt."
+        let changed = try {
+            std.sys.Fs.read_text("${ws}/nested/a.txt")?
+        } catch {
+            std.sys.IoError { kind, .. } => fail TestError { message: "read after edit: ${std.sys.IoKind.message(kind)}" },
+            std.Malformed { .. } => fail TestError { message: "read after edit: malformed" },
+        }
+        assert changed == "alpha\nBETA\ngamma\n"
+        let failed_edit = bloodpi.tools.registry.execute(
+            "edit",
+            parse_input("{\"path\":\"nested/a.txt\",\"oldText\":\"missing\",\"newText\":\"x\"}")?,
+            ws,
+        )
+        assert failed_edit.is_error
+        let unchanged = try {
+            std.sys.Fs.read_text("${ws}/nested/a.txt")?
+        } catch {
+            std.sys.IoError { .. } => fail TestError { message: "read after failed edit" },
+            std.Malformed { .. } => fail TestError { message: "read after failed edit: malformed" },
+        }
+        assert unchanged == "alpha\nBETA\ngamma\n"
+        let ls_result = bloodpi.tools.registry.execute("ls", parse_input("{\"path\":\"nested\"}")?, ws)
+        assert !ls_result.is_error
+        assert result_text(ls_result) == "a.txt"
+        reset_workspace(ws)?
+    }
+}
+
+test "tools bash grep find real workspace" {
+    provide { std.sys.Host } {
+        let ws = unit_workspace("search")
+        reset_workspace(ws)?
+        let _ = try {
+            std.sys.Fs.write("${ws}/a.txt".clone(), std.bytes.of_str("alpha needle\n"))?
+            true
+        } catch {
+            std.sys.IoError { .. } => fail TestError { message: "seed file" },
+        }
+        let bash_result = bloodpi.tools.registry.execute(
+            "bash",
+            parse_input("{\"command\":\"printf hi\"}")?,
+            ws,
+        )
+        assert !bash_result.is_error
+        assert result_text(bash_result) == "hi"
+        let big_result = bloodpi.tools.registry.execute(
+            "bash",
+            parse_input("{\"command\":\"yes a | head -c 1100000\"}")?,
+            ws,
+        )
+        assert !big_result.is_error
+        match big_result.structured {
+            .Some(sc) => {
+                assert bloodpi.tools.types.get_bool(sc, "truncated") == Option<bool>.Some(true)
+                let capped = match bloodpi.tools.types.get_str(sc, "output") {
+                    .Some(text) => text.clone(),
+                    .None => "",
+                }
+                assert std.text.contains(capped, "[... 51424 bytes omitted ...]")
+                assert capped.len() == 1048609
+                match bloodpi.tools.types.get_str(sc, "full_output_path") {
+                    .Some(path) => assert path.len() > 0,
+                    .None => assert false,
+                }
+            },
+            .None => assert false,
+        }
+        let grep_result = bloodpi.tools.registry.execute(
+            "grep",
+            parse_input("{\"pattern\":\"needle\"}")?,
+            ws,
+        )
+        assert !grep_result.is_error
+        assert result_text(grep_result) == "a.txt:1: alpha needle"
+        let find_result = bloodpi.tools.registry.execute(
+            "find",
+            parse_input("{\"pattern\":\"*.txt\"}")?,
+            ws,
+        )
+        assert !find_result.is_error
+        assert result_text(find_result) == "a.txt"
+        reset_workspace(ws)?
+    }
+}

@@ -1,0 +1,196 @@
+namespace bloodpi.tools.io
+
+pub struct ReadOutcome {
+    pub ok: bool,
+    pub bytes: Vec<u8>,
+    pub error: str,
+}
+
+pub struct LockOutcome {
+    pub ok: bool,
+    pub error: str,
+}
+
+pub fn read_bytes_result(path: str) -> ReadOutcome needs { std.sys.Fs } {
+    let outcome = try {
+        let data = std.sys.Fs.read(path)?
+        ReadOutcome { ok: true, bytes: data, error: "" }
+    } catch {
+        std.sys.IoError { kind, .. } => ReadOutcome {
+            ok: false,
+            bytes: [],
+            error: bloodpi.tools.paths.io_error_message(kind, "read", ""),
+        },
+    }
+    outcome
+}
+
+pub fn lstat_mode(path: str) -> Option<u32> needs { std.sys.Fs } {
+    let found = try {
+        let st = std.sys.Fs.lstat(path)?
+        Option<u32>.Some(mode_u32(st.mode & 511))
+    } catch {
+        std.sys.IoError { .. } => Option<u32>.None,
+    }
+    found
+}
+
+fn mode_u32(mode: u16) -> u32 {
+    let parsed = try {
+        std.num.parse_u32("${mode}")?
+    } catch {
+        std.Malformed { .. } => 420u32,
+        std.Overflow { .. } => 420u32,
+    }
+    parsed
+}
+
+pub fn lstat_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let is_dir = try {
+        let st = std.sys.Fs.lstat(path)?
+        st.kind == std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    is_dir
+}
+
+pub fn preflight_existing_write(path: str) -> Option<str> needs { std.sys.Fs } {
+    let exists = try {
+        let _st = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !exists {
+        return Option<str>.None
+    }
+    let result = try {
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.WriteOnly)?
+        let _ = std.sys.Fs.close(move fd)?
+        Option<str>.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option<str>.Some(bloodpi.tools.paths.io_error_message(kind, "open", path)),
+    }
+    result
+}
+
+fn finish_atomic(move f: std.sys.AtomicFile, bytes: Vec<u8>, path: str) -> Option<str> needs { std.sys.Fs } {
+    f.write_all(bytes) catch {
+        std.sys.IoError { kind, .. } => {
+            f.abort()
+            return Option<str>.Some(bloodpi.tools.paths.io_error_message(kind, "write", path))
+        },
+    }
+    f.commit() catch {
+        std.sys.IoError { kind, .. } => return Option<str>.Some(bloodpi.tools.paths.io_error_message(kind, "rename", path)),
+    }
+    Option<str>.None
+}
+
+fn atomic_write(path: str, bytes: Vec<u8>, mode: u32) -> Option<str> needs { std.sys.Fs } {
+    let f = std.sys.AtomicFile.create(path, mode) catch {
+        std.sys.IoError { kind, .. } => return Option<str>.Some(bloodpi.tools.paths.io_error_message(kind, "open", path)),
+    }
+    finish_atomic(move f, bytes, path)
+}
+
+pub fn ensure_parent(path: str) -> Option<str> needs { std.sys.Fs } {
+    let parent = parent_dir(path)
+    if parent.len() == 0 || parent == "/" {
+        return Option<str>.None
+    }
+    let result = try {
+        std.sys.Fs.make_dir_all(parent)?
+        Option<str>.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option<str>.Some(bloodpi.tools.paths.io_error_message(kind, "mkdir", parent)),
+    }
+    result
+}
+
+fn parent_dir(path: str) -> str {
+    let i: u64 = path.len()
+    while i > 0 {
+        if path.byte(i - 1) == 47 {
+            if i == 1 {
+                return "/"
+            }
+            return path[0..i - 1].clone()
+        }
+        i = i - 1
+    }
+    "."
+}
+
+pub fn write_text_file(path: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    write_bytes_file(path, std.bytes.of_str(text))
+}
+
+pub fn write_bytes_file(path: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs } {
+    let parent_err = ensure_parent(path)
+    match parent_err {
+        .Some(msg) => return .Some(msg),
+        .None => (),
+    }
+    let existing = preflight_existing_write(path)
+    match existing {
+        .Some(msg) => return .Some(msg),
+        .None => (),
+    }
+    let mode: u32 = match lstat_mode(path) {
+        .Some(m) => m,
+        .None => 438u32,
+    }
+    atomic_write(path, bytes, mode)
+}
+
+pub fn write_temp_log(content: str, prefix: str) -> (Option<str>, Option<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let tmp_base = match std.sys.Env.var("TMPDIR") {
+        .Some(v) => {
+            if v.len() > 0 { v.clone() } else { "/tmp" }
+        },
+        .None => "/tmp",
+    }
+    let base = if tmp_base.len() > 0 && tmp_base.byte(tmp_base.len() - 1) == 47 {
+        tmp_base[0..tmp_base.len() - 1].clone()
+    } else {
+        tmp_base.clone()
+    }
+    let seed = "${std.sys.Process.pid()}-${std.perf.now_ns()}-${content.len()}"
+    let digest = std.crypto.sha256(std.bytes.of_str(seed))
+    let full_hex = std.enc.hex_str(digest)
+    let suffix = full_hex[0..16].clone()
+    let path = "${base}/${prefix}-${suffix}.log"
+    let result = try {
+        std.sys.Fs.write(path, std.bytes.of_str(content))?
+        (Option<str>.Some(path), Option<str>.None)
+    } catch {
+        std.sys.IoError { kind, .. } => (Option<str>.None, Option<str>.Some(bloodpi.tools.paths.io_error_message(kind, "open", path))),
+    }
+    result
+}
+
+pub fn ensure_dir(path: str) -> Option<str> needs { std.sys.Fs } {
+    let result = try {
+        std.sys.Fs.make_dir_all(path)?
+        Option<str>.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option<str>.Some(bloodpi.tools.paths.io_error_message(kind, "mkdir", path)),
+    }
+    result
+}
+
+pub fn list_dir_names(path: str) -> (bool, Vec<str>, str) needs { std.sys.Fs } {
+    let result = try {
+        let entries = std.sys.Fs.list(path)?
+        let names: Vec<str> = []
+        for entry in entries {
+            names.push(entry.name.clone())
+        }
+        (true, names, "")
+    } catch {
+        std.sys.IoError { kind, .. } => (false, [], bloodpi.tools.paths.io_error_message(kind, "scandir", path)),
+    }
+    result
+}

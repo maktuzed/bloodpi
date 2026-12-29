@@ -1,0 +1,128 @@
+namespace bloodpi.tools.types
+
+pub struct ToolResult {
+    pub content: Vec<bloodpi.core.json.Value>,
+    pub details: Option<bloodpi.core.json.Value>,
+    pub is_error: bool,
+    pub structured: Option<bloodpi.core.json.Value>,
+}
+
+pub fn jstr(s: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.String(s.clone())
+}
+
+pub fn jbool(b: bool) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Bool(b)
+}
+
+pub fn jnull() -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Null
+}
+
+pub fn jnum_u64(n: u64) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${n}" })
+}
+
+pub fn jnum_i64(n: i64) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: "${n}" })
+}
+
+pub fn jnum_raw(raw: str) -> bloodpi.core.json.Value {
+    bloodpi.core.json.Value.Number(bloodpi.core.json.Number { raw: raw.clone() })
+}
+
+pub fn text_block(text: str) -> bloodpi.core.json.Value {
+    let block = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut block, "type", bloodpi.core.json.Value.String("text"))
+    bloodpi.core.json.Object.push(mut block, "text", bloodpi.core.json.Value.String(text.clone()))
+    bloodpi.core.json.Value.Object(block.clone())
+}
+
+pub fn image_block(data: str, mime: str) -> bloodpi.core.json.Value {
+    let block = bloodpi.core.json.Object.new()
+    bloodpi.core.json.Object.push(mut block, "type", bloodpi.core.json.Value.String("image"))
+    bloodpi.core.json.Object.push(mut block, "data", bloodpi.core.json.Value.String(data.clone()))
+    bloodpi.core.json.Object.push(mut block, "mimeType", bloodpi.core.json.Value.String(mime.clone()))
+    bloodpi.core.json.Value.Object(block.clone())
+}
+
+pub fn success(content: Vec<bloodpi.core.json.Value>, details: Option<bloodpi.core.json.Value>, structured: Option<bloodpi.core.json.Value>) -> ToolResult {
+    ToolResult {
+        content: content.clone(),
+        details: details.clone(),
+        is_error: false,
+        structured: structured.clone(),
+    }
+}
+
+pub fn success_text(text: str) -> ToolResult {
+    let blocks: Vec<bloodpi.core.json.Value> = [text_block(text)]
+    success(blocks, .None, .None)
+}
+
+pub fn success_text_details(text: str, details: bloodpi.core.json.Value) -> ToolResult {
+    let blocks: Vec<bloodpi.core.json.Value> = [text_block(text)]
+    success(blocks, Option<bloodpi.core.json.Value>.Some(details.clone()), .None)
+}
+
+pub fn success_text_structured(text: str, details: Option<bloodpi.core.json.Value>, structured: bloodpi.core.json.Value) -> ToolResult {
+    let blocks: Vec<bloodpi.core.json.Value> = [text_block(text)]
+    success(blocks, details, Option<bloodpi.core.json.Value>.Some(structured.clone()))
+}
+
+pub fn error(message: str) -> ToolResult {
+    let blocks: Vec<bloodpi.core.json.Value> = [text_block(message)]
+    let details = bloodpi.core.json.Object.new()
+    ToolResult {
+        content: blocks,
+        details: .Some(bloodpi.core.json.Value.Object(details.clone())),
+        is_error: true,
+        structured: .None,
+    }
+}
+
+pub fn result_to_value(r: ToolResult) -> bloodpi.core.json.Value {
+    let out = bloodpi.core.json.Object.new()
+    let content_value = bloodpi.core.json.Value.Array(r.content.clone())
+    let details_value = match r.details {
+        .Some(v) => v.clone(),
+        .None => bloodpi.core.json.Value.Null,
+    }
+    let structured_value = match r.structured {
+        .Some(v) => v.clone(),
+        .None => bloodpi.core.json.Value.Null,
+    }
+    bloodpi.core.json.Object.push(mut out, "content", content_value)
+    bloodpi.core.json.Object.push(mut out, "details", details_value)
+    bloodpi.core.json.Object.push(mut out, "isError", bloodpi.core.json.Value.Bool(r.is_error))
+    bloodpi.core.json.Object.push(mut out, "structuredContent", structured_value)
+    bloodpi.core.json.Value.Object(out.clone())
+}
+
+pub fn get_str(value: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match bloodpi.core.json.Value.get(value, key) {
+        .Some(found) => found.as_str(),
+        .None => .None,
+    }
+}
+
+pub fn get_bool(value: bloodpi.core.json.Value, key: str) -> Option<bool> {
+    match bloodpi.core.json.Value.get(value, key) {
+        .Some(found) => found.as_bool(),
+        .None => .None,
+    }
+}
+
+pub fn get_number_text(value: bloodpi.core.json.Value, key: str) -> Option<str> {
+    match bloodpi.core.json.Value.get(value, key) {
+        .Some(found) => found.as_number_text(),
+        .None => .None,
+    }
+}
+
+pub fn get_array(value: bloodpi.core.json.Value, key: str) -> Option<Vec<bloodpi.core.json.Value>> {
+    match bloodpi.core.json.Value.get(value, key) {
+        .Some(found) => found.as_array(),
+        .None => .None,
+    }
+}
