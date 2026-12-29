@@ -14,7 +14,7 @@ usage() {
     printf '%s\n' \
         "usage: scripts/build.sh [dev|release|all] [--mode dev|release|all] [--out PATH]" \
         "Builds build/dev/bloodpi and build/release/bloodpi inside the workspace, offline." \
-        "Environment: BLOOD_BIN (default blood-0.0.25), BLOODPI_OUT (same as --out)."
+        "Environment: BLOOD_BIN (default blood-0.0.26), BLOODPI_OUT (same as --out)."
 }
 
 MODE=all
@@ -79,19 +79,19 @@ case "$MODE" in
         ;;
 esac
 
-BLOOD_BIN=${BLOOD_BIN:-${BLOOD:-blood-0.0.25}}
+BLOOD_BIN=${BLOOD_BIN:-${BLOOD:-blood-0.0.26}}
 if ! command -v "$BLOOD_BIN" >/dev/null 2>&1; then
-    printf "build.sh: missing offline dependency: blood 0.0.25 (binary '%s' not found)\n" "$BLOOD_BIN" >&2
+    printf "build.sh: missing offline dependency: blood 0.0.26 (binary '%s' not found)\n" "$BLOOD_BIN" >&2
     exit 2
 fi
 BLOOD_VERSION=$("$BLOOD_BIN" --version 2>&1) || {
-    printf "build.sh: missing offline dependency: blood 0.0.25 (cannot execute '%s': %s)\n" "$BLOOD_BIN" "$BLOOD_VERSION" >&2
+    printf "build.sh: missing offline dependency: blood 0.0.26 (cannot execute '%s': %s)\n" "$BLOOD_BIN" "$BLOOD_VERSION" >&2
     exit 2
 }
 case "$BLOOD_VERSION" in
-    *"blood 0.0.25"*) ;;
+    *"blood 0.0.26"*) ;;
     *)
-        printf 'build.sh: missing offline dependency: blood 0.0.25 required (found: %s)\n' "$BLOOD_VERSION" >&2
+        printf 'build.sh: missing offline dependency: blood 0.0.26 required (found: %s)\n' "$BLOOD_VERSION" >&2
         exit 2
         ;;
 esac

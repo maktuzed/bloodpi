@@ -5,7 +5,7 @@
     "turn": "owner-agreement-1"
   },
   "picture": "bloodpi: 40 leaf tasks in 5 stages / 4 WAVE-EXIT gates: P0 oracle+contracts+golden corpus+judge+bench+scaffold -> P1 headless Blood core (HTTP/TLS/SSE PoC, sessions, providers, agent loop, tools, CLI/RPC, MVP-1) -> P2 TUI interactive (MVP-2) -> P3 unmodified Node extension host/packages/MCP/codemode (MVP-3) -> P4 extended providers/auth/edge/perf/cutover; PoCs: HTTP/TLS/SSE task 08, extension host task 25.",
-  "result": "Clean-room Blood 0.0.25 rewrite of the pi 1.12.0 core with an unmodified Node compatibility host for TS extensions/npm/MCP/codemode, byte-compatible CLI/RPC/sessions/settings, unmodified pi-kit, full frozen-oracle parity, honest performance gates and verified rollback.",
+  "result": "Clean-room Blood 0.0.26 rewrite of the pi 1.12.0 core with an unmodified Node compatibility host for TS extensions/npm/MCP/codemode, byte-compatible CLI/RPC/sessions/settings, unmodified pi-kit, full frozen-oracle parity, honest performance gates and verified rollback.",
   "changes": [
     "New separate workspace bloodpi with TZ.md, TODO.md, 40 task files, 40 Gherkin scenario files, frozen contracts, oracle/judge/bench harness and ledger",
     "Blood owns CLI/RPC, agent loop, sessions, compaction, tools, provider transports, config/resources and TUI; Node host owns unmodified extensions, npm packages, MCP and codemode over local authenticated RPC",

@@ -2,7 +2,7 @@
 
 ## 1. Purpose and scope
 
-`bloodpi` is a clean-room native replacement of the `pi` coding-agent core (`@earendil-works/pi-coding-agent` 1.12.0, Node 22 reference) written in Blood 0.0.25. The target result is a drop-in replacement with full compatibility: the same CLI and RPC protocols, session files, settings, models, resources, tools, provider behavior, TUI, packages and extensions, verified against a frozen reference oracle.
+`bloodpi` is a clean-room native replacement of the `pi` coding-agent core (`@earendil-works/pi-coding-agent` 1.12.0, Node 22 reference) written in Blood 0.0.26. The target result is a drop-in replacement with full compatibility: the same CLI and RPC protocols, session files, settings, models, resources, tools, provider behavior, TUI, packages and extensions, verified against a frozen reference oracle.
 
 The compatibility boundary follows the bloodmacs pattern: Blood owns the native core, while an unmodified Node compatibility host executes user TypeScript extensions, npm dependencies, MCP clients and codemode. The host speaks a local authenticated RPC bridge to the Blood core and never owns canonical session or agent state.
 
@@ -68,7 +68,7 @@ Evolution path: after pi 1.12.0 parity and cutover, new pi releases are handled 
 | NFR-05 | Data integrity: session/settings writes are atomic (temp+fsync+rename) where required, survive crash/kill -9/ENOSPC, and never leave partial or corrupt files. |
 | NFR-06 | Security: no credentials or secrets in logs, telemetry, artifacts or error output; redaction matches reference; local host IPC is authenticated and not network-exposed. |
 | NFR-07 | Host isolation: a Node-host crash, hang or timeout cannot corrupt Blood core state or session files; the core remains usable and reports the same diagnostic class as reference; host lifecycle and memory are bounded. |
-| NFR-08 | Reproducible offline builds on Blood 0.0.25 with deterministic oracle/judge runs; two-tier builds (fast dev and release with optimization) and no network dependency in gates. |
+| NFR-08 | Reproducible offline builds on Blood 0.0.26 with deterministic oracle/judge runs; two-tier builds (fast dev and release with optimization) and no network dependency in gates. |
 | NFR-09 | Evidence discipline: every leaf unit has bad-path tests that fail before the fix, two consecutive clean passes from a clean state, an independent accepted review, a retrospective every two units and at stage boundaries, and a blocking stage exit gate. |
 | NFR-10 | Freeze discipline: reference pi 1.12.0, oracle fixtures and pi-kit are read-only; no test, fixture or scenario is weakened to pass; changes stay inside bloodpi. |
 | NFR-11 | Resource bounds: Node host spawns lazily only when needed, threads/file descriptors are bounded, shutdown is graceful and no orphan child processes remain. |
@@ -76,7 +76,7 @@ Evolution path: after pi 1.12.0 parity and cutover, new pi releases are handled 
 
 ## 5. Constraints and fixed boundaries
 
-- Reference platform: pi 1.12.0 on Node 22; Blood 0.0.25 toolchain; Linux primary host for gates, with macOS and Windows adapters required for parity features the reference supports.
+- Reference platform: pi 1.12.0 on Node 22; Blood 0.0.26 toolchain; Linux primary host for gates, with macOS and Windows adapters required for parity features the reference supports.
 - All compatibility artifacts live under `bloodpi`: TZ, TODO, task files, scenarios, contracts, oracle corpus, judge and bench harness. Reference pi and pi-kit are never edited.
 - The Node compatibility host must run the unmodified upstream extension API contract. Any bridge behavior is additive transport only; it does not fork extension semantics.
 - Shared pi directories and formats are never migrated in place. Switching launchers is the rollback mechanism.

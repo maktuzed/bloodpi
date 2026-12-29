@@ -1,7 +1,7 @@
 # bloodpi
 
 > [!IMPORTANT]
-> Clean-room native rewrite of **pi 1.12.0** in [Blood](https://github.com/anomalyco/blood) 0.0.25.
+> Clean-room native rewrite of **pi 1.12.0** in [Blood](https://github.com/anomalyco/blood) 0.0.26.
 > **Drop-in CLI, RPC, session, provider, tool, TUI and extension parity** · **Pure-Blood core mode** · **Frozen pi 1.12.0 oracle.**
 
 ## Contents
@@ -189,9 +189,9 @@ The `build/release/bloodpi` scaffold currently exposes `--version` and `--help`;
 | Gate | Command | Observed |
 |---|---|---|
 | WAVE-EXIT P0 | `scripts/ci.sh` | **18 / 18 checks pass**; 16 fixtures across 12 categories |
-| Blood check | `blood-0.0.25 --db .blood/db --frozen check` | `ok: check` |
-| Blood lint | `blood-0.0.25 --db .blood/db --frozen lint` | `ok: 0 lint findings` |
-| Blood tests | `blood-0.0.25 --db .blood/db --frozen test` | **59 / 59** picked and passed |
+| Blood check | `blood-0.0.26 --db .blood/db --frozen check` | `ok: check` |
+| Blood lint | `blood-0.0.26 --db .blood/db --frozen lint` | `ok: 0 lint findings` |
+| Blood tests | `blood-0.0.26 --db .blood/db --frozen test` | **62 / 62** picked and passed |
 | Provider fixtures | `python3 tests/providers/openai/check_provider_gate.py --check-fixtures` | **16 / 16** scenarios matched wire and events |
 | Provider gate self-test | `python3 tests/providers/openai/check_provider_gate.py --selftest` | Exit 2 forbidden shortcut on tampered goldens, fixtures, oracle, hardcoded tokens or missing protocol surface |
 | Task 11 planted mutations | Source + gate mutation suite (evidence in `tasks/11-providers-openai.md`) | **27 / 27** caught; exit 2 names the mismatched field or forbidden shortcut |
@@ -219,7 +219,7 @@ The `build/release/bloodpi` scaffold currently exposes `--version` and `--help`;
 
 ## Quick Start
 
-The offline Blood toolchain (`blood-0.0.25`) is required; builds and tests never download toolchains or packages.
+The offline Blood toolchain (`blood-0.0.26`) is required; builds and tests never download toolchains or packages.
 
 ```sh
 scripts/build.sh dev        # fast unoptimized scaffold -> build/dev/bloodpi
@@ -241,9 +241,9 @@ The Blood package manifest is `package.blood`; the entry module is `src/main.blo
 
 ## Offline Build and Write Confinement
 
-`scripts/build.sh` requires the locally installed `blood-0.0.25` toolchain (override with `BLOOD_BIN`) and never downloads toolchains, packages or other inputs. Build state and compiler caches are confined to `.blood/` inside the workspace (`BLOOD_DB`, `HOME`, `TMPDIR`, `BLOOD_OBJ_CACHE=off`) and artifacts go to `build/` unless an in-workspace `--out` is passed. It exits 2 naming the missing offline dependency or forbidden output path when:
+`scripts/build.sh` requires the locally installed `blood-0.0.26` toolchain (override with `BLOOD_BIN`) and never downloads toolchains, packages or other inputs. Build state and compiler caches are confined to `.blood/` inside the workspace (`BLOOD_DB`, `HOME`, `TMPDIR`, `BLOOD_OBJ_CACHE=off`) and artifacts go to `build/` unless an in-workspace `--out` is passed. It exits 2 naming the missing offline dependency or forbidden output path when:
 
-- the Blood 0.0.25 binary is missing or the wrong version;
+- the Blood 0.0.26 binary is missing or the wrong version;
 - an output path escapes the workspace (including through a symlink);
 - an output path points into the frozen `oracle/` tree;
 - the toolchain reports a network/toolchain dependency during the build.

@@ -27,7 +27,7 @@ def main() -> int:
     for name in ("BLOOD_PKG_CACHE", "BLOOD_CACHE_DIR", "XDG_CACHE_HOME"):
         env.pop(name, None)
     command = [
-        "blood-0.0.25",
+        "blood-0.0.26",
         "--db",
         str(ROOT / ".blood" / "db"),
         "--frozen",

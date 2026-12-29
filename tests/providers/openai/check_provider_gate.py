@@ -313,7 +313,7 @@ def check_fixtures(root: Path) -> None:
     )
     for key in ("BLOOD_PKG_CACHE", "BLOOD_CACHE_DIR", "XDG_CACHE_HOME"):
         env.pop(key, None)
-    blood_bin = env.get("BLOOD_BIN", "blood-0.0.25")
+    blood_bin = env.get("BLOOD_BIN", "blood-0.0.26")
     if shutil.which(blood_bin) is None and not Path(blood_bin).is_file():
         fail(f"missing offline Blood compiler: {blood_bin}")
     for sub in ("db", "home", "tmp"):

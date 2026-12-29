@@ -1,5 +1,5 @@
 ROOT := $(CURDIR)
-BLOOD_BIN ?= blood-0.0.25
+BLOOD_BIN ?= blood-0.0.26
 BLOOD_DB := $(ROOT)/.blood/db
 BLOOD_ENV = BLOOD_DB="$(BLOOD_DB)" BLOOD_OBJ_CACHE=off BLOOD_OFFLINE=1 BLOOD_TOOLCHAIN=local HOME="$(ROOT)/.blood/home" TMPDIR="$(ROOT)/.blood/tmp"
 
